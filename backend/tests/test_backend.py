@@ -70,9 +70,11 @@ class TestBackendEndpoints(unittest.TestCase):
             stdout="",
             stderr="Error: Secrets were required, but not provided (authentication failed)"
         )
+        from backend.services.network_manager import NetworkManagerService
         res = self.client.post("/api/network/wifi/connect", json={
             "ssid": "Home_WiFi",
-            "password": "wrongpassword"
+            "password": "wrongpassword",
+            "pin": NetworkManagerService.get_setup_pin(),
         })
         self.assertEqual(res.status_code, 200)
         data = res.json()

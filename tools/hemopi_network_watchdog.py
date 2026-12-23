@@ -95,23 +95,48 @@ class NetworkWatchdog:
                     return True
         return False
 
+    def is_ethernet_connected(self, eth_iface: str = "eth0") -> bool:
+        """Check if wired Ethernet has a connected link with valid non-link-local IPv4."""
+        res = self.run_cmd(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device"])
+        eth_up = False
+        if res.returncode == 0:
+            for line in res.stdout.strip().splitlines():
+                parts = line.split(":")
+                if len(parts) >= 3 and parts[0] == eth_iface and parts[2].strip().lower() == "connected":
+                    eth_up = True
+                    break
+        if not eth_up:
+            return False
+        ip_res = self.run_cmd(["nmcli", "-g", "IP4.ADDRESS", "device", "show", eth_iface])
+        if ip_res.returncode == 0 and ip_res.stdout.strip():
+            for line in ip_res.stdout.strip().splitlines():
+                ip = line.split("/")[0].strip()
+                if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
+                    return True
+        return False
+
     def is_hotspot_active(self, con_name: str) -> bool:
         return con_name == HOTSPOT_CON_NAME
 
     def start_setup_hotspot(self) -> bool:
         """
-        Activates the isolated recovery/setup Access Point.
-        Uses NetworkManager's native shared mode.
+        Activates the isolated WPA2-PSK protected recovery/setup Access Point.
+        Fails closed if HEMOPI_AP_PASSPHRASE (< 8 chars) is not configured.
         """
+        passphrase = os.getenv("HEMOPI_AP_PASSPHRASE", "").strip()
+        if len(passphrase) < 8:
+            logger.error("Refusing to create open AP: set HEMOPI_AP_PASSPHRASE (>= 8 chars).")
+            return False
+
         ssid = f"HemoPi-Setup-{self.get_mac_suffix()}"
-        logger.info(f"Activating recovery hotspot '{ssid}' on {self.iface}...")
+        logger.info(f"Activating protected recovery hotspot '{ssid}' on {self.iface}...")
 
         # 1. Ensure hotspot profile exists
         res = self.run_cmd(["nmcli", "-t", "-f", "NAME", "connection", "show"])
         existing_profiles = [ln.strip() for ln in res.stdout.strip().split("\n")]
 
         if HOTSPOT_CON_NAME not in existing_profiles:
-            logger.info(f"Creating NetworkManager hotspot profile '{HOTSPOT_CON_NAME}'...")
+            logger.info(f"Creating WPA2-PSK NetworkManager hotspot profile '{HOTSPOT_CON_NAME}'...")
             create_res = self.run_cmd([
                 "nmcli", "connection", "add",
                 "type", "wifi",
@@ -120,23 +145,25 @@ class NetworkWatchdog:
                 "autoconnect", "no",
                 "ssid", ssid,
                 "mode", "ap",
+                "802-11-wireless-security.key-mgmt", "wpa-psk",
+                "802-11-wireless-security.psk", passphrase,
                 "ipv4.method", "shared",
                 "ipv4.addresses", HOTSPOT_GATEWAY,
                 "ipv6.method", "ignore"
             ])
             if create_res.returncode != 0:
-                logger.error(f"Failed to create hotspot profile: {create_res.stderr}")
+                logger.error("Failed to create protected hotspot profile.")
                 return False
 
         # 2. Activate hotspot profile
         up_res = self.run_cmd(["nmcli", "connection", "up", HOTSPOT_CON_NAME], timeout=20)
         if up_res.returncode == 0:
-            logger.info(f"Hotspot '{ssid}' successfully active at 192.168.4.1")
+            logger.info(f"Protected hotspot '{ssid}' active at 192.168.4.1")
             self.state = WatchdogState.HOTSPOT_ACTIVE
             self.hotspot_cycle_count += 1
             return True
         else:
-            logger.error(f"Failed to activate hotspot profile: {up_res.stderr}")
+            logger.error("Failed to activate protected hotspot profile.")
             return False
 
     def evaluate_step(self, now: float) -> WatchdogState:
@@ -154,6 +181,13 @@ class NetworkWatchdog:
                 return WatchdogState.INIT
             else:
                 return WatchdogState.RECOVERY_HOLD
+
+        # Ethernet takes priority over AP fallback
+        if self.is_ethernet_connected():
+            self.state = WatchdogState.STATION_CONNECTED
+            self.disconnection_start = None
+            self.hotspot_cycle_count = 0
+            return self.state
 
         state, con_name = self.get_wlan_connection_state()
         valid_ip = self.has_valid_ipv4()

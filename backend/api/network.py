@@ -5,6 +5,7 @@ from backend.schemas.network import (
     WifiConnectRequest,
     WifiConnectResponse,
     NetworkStatusResponse,
+    NetworkDiagnosticsResponse,
     WifiDisconnectResponse,
 )
 
@@ -13,6 +14,10 @@ router = APIRouter(prefix="/api/network", tags=["Network"])
 @router.get("/status", response_model=NetworkStatusResponse)
 def network_status():
     return NetworkManagerService.get_network_status()
+
+@router.get("/diagnostics", response_model=NetworkDiagnosticsResponse)
+def network_diagnostics():
+    return NetworkManagerService.get_network_diagnostics()
 
 @router.get("/wifi", response_model=WifiScanResponse)
 def scan_wifi():

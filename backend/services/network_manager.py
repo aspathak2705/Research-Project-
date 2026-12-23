@@ -211,8 +211,9 @@ class NetworkManagerService:
             except Exception:
                 pass
             return generated_pin
-        except Exception:
-            return "734102"
+        except Exception as exc:
+            logger.error("Failed to initialize or read setup PIN file: %s", exc)
+            raise RuntimeError("Device setup PIN unavailable; failing closed.") from exc
 
     @classmethod
     def check_rate_limit(cls, client_ip: str) -> bool:
@@ -249,7 +250,7 @@ class NetworkManagerService:
         """
         import os
         import hmac
-        require_pin = os.getenv("HEMOPI_REQUIRE_PIN", "0").strip().lower() in ("1", "true", "yes")
+        require_pin = os.getenv("HEMOPI_REQUIRE_PIN", "1").strip().lower() in ("1", "true", "yes")
         if not require_pin:
             return True
 
@@ -407,23 +408,45 @@ class NetworkManagerService:
 
     @staticmethod
     def get_network_status() -> dict:
+        import os
+        from backend.services.network_state import NetworkStateManager, NmcliNetworkAdapter
+
         ip = NetworkManagerService.get_ip_address(interface=NetworkManagerService.WLAN_IFACE)
         state = NetworkManagerService.get_connection_state()
         is_ap = NetworkManagerService.is_hotspot_active()
         active_ssid = NetworkManagerService.get_active_ssid()
+        pin_enforced = os.getenv("HEMOPI_REQUIRE_PIN", "1").strip().lower() in ("1", "true", "yes")
+        ap_enabled = os.getenv("HEMOPI_AP_FALLBACK_ENABLED", "0").strip().lower() in ("1", "true", "yes")
 
-        import os
-        pin_enforced = os.getenv("HEMOPI_REQUIRE_PIN", "0").strip().lower() in ("1", "true", "yes")
+        mgr = NetworkStateManager(adapter=NmcliNetworkAdapter(), ap_fallback_enabled=ap_enabled)
+        snap_status = mgr.refresh(backend_reachable=True)
 
         return {
             "hostname": NetworkManagerService.get_hostname(),
-            "ip_address": ip,
+            "ip_address": snap_status["ip_address"] or ip,
             "connection_state": state,
             "mode": "HOTSPOT" if is_ap else "STATION",
-            "ssid": active_ssid,
-            "hotspot_active": is_ap,
+            "ssid": snap_status["ssid"] or active_ssid,
+            "hotspot_active": is_ap or snap_status["ap_active"],
             "pairing_required": pin_enforced,
+            "status": snap_status["status"],
+            "interface": snap_status["interface"],
+            "gateway": snap_status["gateway"],
+            "backend_reachable": snap_status["backend_reachable"],
+            "ap_available": snap_status["ap_available"],
+            "last_connected": snap_status["last_connected"],
+            "reconnect_attempts": snap_status["reconnect_attempts"],
         }
+
+    @staticmethod
+    def get_network_diagnostics() -> dict:
+        import os
+        from backend.services.network_state import NetworkStateManager, NmcliNetworkAdapter
+
+        ap_enabled = os.getenv("HEMOPI_AP_FALLBACK_ENABLED", "0").strip().lower() in ("1", "true", "yes")
+        mgr = NetworkStateManager(adapter=NmcliNetworkAdapter(), ap_fallback_enabled=ap_enabled)
+        mgr.refresh(backend_reachable=True)
+        return mgr.get_diagnostics()
 
     @staticmethod
     def disconnect_wifi() -> dict:

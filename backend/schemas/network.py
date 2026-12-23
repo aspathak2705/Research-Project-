@@ -28,10 +28,42 @@ class NetworkStatusResponse(BaseModel):
     hostname: str
     ip_address: str
     connection_state: str
-    mode: Optional[str] = "STATION"  # STATION or HOTSPOT
+    mode: Optional[str] = "STATION"  # STATION or HOTSPOT (legacy compat)
     ssid: Optional[str] = None
     hotspot_active: bool = False
     pairing_required: bool = False
+    # Phase 2 authoritative NetworkStateManager fields
+    status: Optional[str] = None
+    interface: Optional[str] = None
+    gateway: Optional[str] = None
+    backend_reachable: bool = True
+    ap_available: bool = False
+    last_connected: Optional[str] = None
+    reconnect_attempts: int = 0
+
+
+class NetworkDiagnosticsResponse(BaseModel):
+    status: str
+    active_interface: Optional[str] = None
+    mode: str
+    ethernet_up: bool
+    wifi_connected: bool
+    ap_active: bool
+    ap_enabled: bool
+    ip_address: Optional[str] = None
+    gateway: Optional[str] = None
+    reconnect_attempts: int
+    backoff_seconds: float
+    last_error: Optional[str] = None
+    timestamp: str
+
+
+class DeviceInfoResponse(BaseModel):
+    device_id: str
+    device_name: str
+    hostname: str
+    api_version: str
+    service: str = "hemopi"
 
 class WifiDisconnectResponse(BaseModel):
     status: str

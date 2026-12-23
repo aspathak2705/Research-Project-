@@ -5,7 +5,6 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from cloud.google_drive import GoogleDriveSync
 from device.state_machine import DeviceState
 from hardware.sensor_manager import SelfTestStatus, SensorManager, UnifiedSample
 from processing.as7341_validator import AS7341Validator
@@ -38,7 +37,6 @@ class DeviceController:
         patient_manager: PatientDataManager,
         csv_storage: CSVStorage,
         diagnostic_storage: DiagnosticStorage,
-        drive_sync: GoogleDriveSync | None = None,
     ) -> None:
         self.sensor_manager = sensor_manager
         self.as7341_validator = as7341_validator
@@ -47,7 +45,6 @@ class DeviceController:
         self.patient_manager = patient_manager
         self.csv_storage = csv_storage
         self.diagnostic_storage = diagnostic_storage
-        self.drive_sync = drive_sync
         self.state = DeviceState.BOOT
 
     def run_session(
@@ -140,11 +137,8 @@ class DeviceController:
             if session_result.passed and not is_sim:
                 valid_samples = [item.sample for item in session_result.evaluated_samples if item.valid]
                 valid_csv_file = self.csv_storage.write_session(normalized_name, session_path, valid_samples)
-                if self.drive_sync:
-                    self._transition(DeviceState.UPLOAD)
-                    self.drive_sync.enqueue(normalized_name, valid_csv_file)
             elif session_result.passed and is_sim:
-                LOGGER.info("Simulated session passed quality checks; skipping research CSV and Drive upload queue.")
+                LOGGER.info("Simulated session passed quality checks; skipping research CSV persistence.")
             else:
                 LOGGER.warning(
                     "Session quality validation failed for patient %s. Reasons: %s",

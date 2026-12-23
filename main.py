@@ -4,7 +4,6 @@ import argparse
 import logging
 import sys
 
-from cloud.google_drive import GoogleDriveSync
 from config.settings import Settings
 from device.controller import DeviceController
 from hardware.as7341 import AS7341Sensor
@@ -31,7 +30,6 @@ def parse_args() -> argparse.Namespace:
 def build_controller(settings: Settings) -> DeviceController:
     ensure_directory(settings.raw_data_root)
     ensure_directory(settings.temp_root)
-    ensure_directory(settings.upload_queue_root)
 
     bus = I2CBus()
     shared_bus = bus.connect()
@@ -39,6 +37,7 @@ def build_controller(settings: Settings) -> DeviceController:
     sensor_manager = SensorManager(
         max30102=MAX30102Sensor(shared_bus=shared_bus),
         as7341=AS7341Sensor(shared_bus=shared_bus),
+        i2c_bus=bus,
     )
     as7341_validator = AS7341Validator()
     max30102_validator = MAX30102Validator()
@@ -47,7 +46,6 @@ def build_controller(settings: Settings) -> DeviceController:
     patient_manager = PatientDataManager(settings.raw_data_root / "Patient_Data")
     csv_storage = CSVStorage()
     diagnostic_storage = DiagnosticStorage(settings.data_root)
-    drive_sync = GoogleDriveSync(settings.upload_queue_root, settings.google_drive_root)
 
     return DeviceController(
         sensor_manager=sensor_manager,
@@ -57,7 +55,6 @@ def build_controller(settings: Settings) -> DeviceController:
         patient_manager=patient_manager,
         csv_storage=csv_storage,
         diagnostic_storage=diagnostic_storage,
-        drive_sync=drive_sync,
     )
 
 
