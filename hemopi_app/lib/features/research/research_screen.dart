@@ -26,6 +26,7 @@ class ResearchSessionScreen extends StatefulWidget {
 }
 
 class _ResearchSessionScreenState extends State<ResearchSessionScreen> {
+  PilotEstimateResult? _pilotEstimate;
   PilotPredictionResult? _prediction;
   bool _loading = true;
   bool _submittingLab = false;
@@ -54,10 +55,14 @@ class _ResearchSessionScreenState extends State<ResearchSessionScreen> {
   }
 
   Future<void> _loadPrediction() async {
-    final pred = await widget.researchService.getSessionPrediction(widget.sessionId);
+    final results = await Future.wait([
+      widget.researchService.getPilotEstimate(widget.sessionId),
+      widget.researchService.getSessionPrediction(widget.sessionId),
+    ]);
     if (!mounted) return;
     setState(() {
-      _prediction = pred;
+      _pilotEstimate = results[0] as PilotEstimateResult;
+      _prediction = results[1] as PilotPredictionResult;
       _loading = false;
     });
   }
@@ -160,8 +165,35 @@ class _ResearchSessionScreenState extends State<ResearchSessionScreen> {
                   ),
                   const SizedBox(height: AppSpacing.md),
                   CustomCard(
-                    title: 'Pilot Research Estimate',
-                    subtitle: 'Session: ${widget.sessionId}',
+                    title: 'PILOT ESTIMATE — EXPERIMENTAL',
+                    subtitle: 'Pathway A • Session: ${widget.sessionId}',
+                    child: _pilotEstimate == null || _pilotEstimate!.status != 'PILOT_ESTIMATE_AVAILABLE'
+                        ? Text(
+                            'Pilot estimation unavailable (${_pilotEstimate?.status ?? "PILOT_NOT_CALIBRATED"}).\n'
+                            'Reason: ${_pilotEstimate?.reason ?? "Additional paired sensor-to-lab calibration data is required."}\n'
+                            'Experimental research estimate. Not clinically validated. Not for diagnosis or treatment decisions.',
+                            style: const TextStyle(color: AppColors.textSecondary, fontSize: 12, height: 1.4),
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (_pilotEstimate!.hbEstimate != null)
+                                Text('Pilot Hb: ${_pilotEstimate!.hbEstimate} g/dL (${_pilotEstimate!.hbEstimatorVersion})'),
+                              if (_pilotEstimate!.rbcEstimate != null)
+                                Text('Pilot RBC: ${_pilotEstimate!.rbcEstimate} x10^12/L (${_pilotEstimate!.rbcEstimatorVersion})'),
+                              Text('Signal Quality: ${_pilotEstimate!.sensorQualityStatus}', style: const TextStyle(fontSize: 12)),
+                              const SizedBox(height: AppSpacing.xs),
+                              const Text(
+                                'Experimental research estimate. Not clinically validated. Not for diagnosis or treatment decisions.',
+                                style: TextStyle(fontSize: 11, color: AppColors.textMuted),
+                              ),
+                            ],
+                          ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  CustomCard(
+                    title: 'Validated Research ML Prediction',
+                    subtitle: 'Pathway B • Session: ${widget.sessionId}',
                     child: pred == null || pred.status != 'PREDICTION_AVAILABLE'
                         ? Text(
                             pred?.message ??

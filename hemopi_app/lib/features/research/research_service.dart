@@ -36,9 +36,38 @@ class PilotPredictionResult {
   });
 }
 
+class PilotEstimateResult {
+  final String status;
+  final String? reason;
+  final double? hbEstimate;
+  final double? rbcEstimate;
+  final String? hbEstimatorVersion;
+  final String? rbcEstimatorVersion;
+  final String sensorQualityStatus;
+  final String? estimatedAt;
+  final String disclaimer;
+
+  const PilotEstimateResult({
+    required this.status,
+    this.reason,
+    this.hbEstimate,
+    this.rbcEstimate,
+    this.hbEstimatorVersion,
+    this.rbcEstimatorVersion,
+    this.sensorQualityStatus = 'UNKNOWN',
+    this.estimatedAt,
+    required this.disclaimer,
+  });
+}
+
 abstract class ResearchService {
   Future<ResearchModelStatus> getModelStatus();
   Future<PilotPredictionResult> getSessionPrediction(String sessionId);
+  Future<PilotEstimateResult> getPilotEstimate(String sessionId) async => const PilotEstimateResult(
+        status: 'PILOT_NOT_CALIBRATED',
+        reason: 'NO_SENSOR_TO_LAB_CALIBRATION_EVIDENCE',
+        disclaimer: 'Experimental research estimate. Not clinically validated. Not for diagnosis or treatment decisions.',
+      );
   Future<bool> submitLaboratoryResult({
     required String sessionId,
     required String anonymisedPatientId,
@@ -79,6 +108,34 @@ class HttpResearchService implements ResearchService {
       hbActive: false,
       rbcActive: false,
       disclaimer: defaultDisclaimer,
+    );
+  }
+
+  static const String pilotDisclaimer =
+      'Experimental research estimate. Not clinically validated. Not for diagnosis or treatment decisions.';
+
+  @override
+  Future<PilotEstimateResult> getPilotEstimate(String sessionId) async {
+    try {
+      final res = await apiClient.get('/api/research/sessions/$sessionId/pilot-estimate');
+      if (res is Map<String, dynamic>) {
+        return PilotEstimateResult(
+          status: res['status']?.toString() ?? 'PILOT_NOT_CALIBRATED',
+          reason: res['reason']?.toString(),
+          hbEstimate: (res['hb_estimate'] as num?)?.toDouble(),
+          rbcEstimate: (res['rbc_estimate'] as num?)?.toDouble(),
+          hbEstimatorVersion: res['hb_estimator_version']?.toString(),
+          rbcEstimatorVersion: res['rbc_estimator_version']?.toString(),
+          sensorQualityStatus: res['sensor_quality_status']?.toString() ?? 'UNKNOWN',
+          estimatedAt: res['estimated_at']?.toString(),
+          disclaimer: res['disclaimer']?.toString() ?? pilotDisclaimer,
+        );
+      }
+    } catch (_) {}
+    return const PilotEstimateResult(
+      status: 'PILOT_ESTIMATOR_UNAVAILABLE',
+      reason: 'PILOT_SERVICE_UNREACHABLE',
+      disclaimer: pilotDisclaimer,
     );
   }
 

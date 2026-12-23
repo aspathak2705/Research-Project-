@@ -15,6 +15,7 @@ from backend.ml import RESEARCH_DISCLAIMER
 from backend.ml.inference import InferenceService
 from backend.ml.laboratory import LaboratoryService
 from backend.ml.pairing import pair_session_with_lab
+from backend.ml.pilot_estimator import PilotEstimationEngine
 from backend.ml.pipeline_service import ResearchPipelineService
 from backend.ml.training import ModelRegistry
 from backend.services.auth_service import AuthenticatedStaff, StaffRole
@@ -26,6 +27,7 @@ _PIPELINE = ResearchPipelineService(RESEARCH_DIR)
 _LAB_SERVICE = LaboratoryService(RESEARCH_DIR / "laboratory" / "records.json")
 _REGISTRY = ModelRegistry(RESEARCH_DIR / "models" / "registry.json")
 _INFERENCE = InferenceService(_REGISTRY, RESEARCH_DIR / "predictions" / "history.json")
+_PILOT = PilotEstimationEngine(RESEARCH_DIR / "pilot" / "estimates.json")
 
 
 def _require_role(staff: AuthenticatedStaff, allowed: set[StaffRole]) -> AuthenticatedStaff:
@@ -224,3 +226,64 @@ def pair_session_laboratory(
     if err:
         raise HTTPException(status_code=409, detail={"error": err, "existing": saved})
     return saved
+
+
+# --- Pathway A: Independent Pilot Estimation Engine Endpoints ---
+
+@router.get("/pilot/status")
+def get_pilot_status():
+    return _PILOT.get_status()
+
+
+@router.get("/pilot/dataset-analysis")
+def get_pilot_dataset_analysis():
+    summary_path = Path(__file__).resolve().parents[2] / "docs" / "pilot" / "comparison_dataset_summary.json"
+    if not summary_path.exists():
+        raise HTTPException(status_code=404, detail="COMPARISON_SUMMARY_NOT_FOUND")
+    import json
+    return json.loads(summary_path.read_text(encoding="utf-8"))
+
+
+@router.post("/sessions/{session_id}/pilot-estimate")
+def run_pilot_estimate(
+    session_id: str,
+    staff: AuthenticatedStaff = Depends(require_research_staff),
+):
+    feat_data = _PIPELINE.get_session_features(session_id)
+    if feat_data is None:
+        return _PILOT.estimate(
+            research_session_id=session_id,
+            anonymised_patient_id="UNKNOWN",
+            features=None,
+            signal_quality_ok=True,
+            persist=False,
+        )
+    proc = feat_data["processing"]
+    windows = feat_data.get("windows") or []
+    features = windows[0].get("features") if windows else None
+    return _PILOT.estimate(
+        research_session_id=session_id,
+        anonymised_patient_id=proc.get("anonymised_patient_id", "UNKNOWN"),
+        features=features,
+        signal_quality_ok=bool(proc.get("features_valid", False)),
+        provenance=proc.get("provenance", "physical_sensor"),
+        persist=True,
+    )
+
+
+@router.get("/sessions/{session_id}/pilot-estimate")
+def get_pilot_estimate(session_id: str):
+    est = _PILOT.get_session_estimate(session_id)
+    if est is not None:
+        return est
+    return _PILOT.estimate(
+        research_session_id=session_id,
+        anonymised_patient_id="UNKNOWN",
+        features=None,
+        persist=False,
+    )
+
+
+@router.get("/pilot/evaluation")
+def get_pilot_evaluation():
+    return _PILOT.evaluate_against_labs(_LAB_SERVICE.list_records())
