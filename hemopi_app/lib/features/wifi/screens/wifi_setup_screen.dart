@@ -24,6 +24,8 @@ class WifiSetupScreen extends StatefulWidget {
 
 class _WifiSetupScreenState extends State<WifiSetupScreen> {
   List<WifiNetwork> _networks = [];
+  SetupApStatus? _apStatus;
+  NetworkConnectivityStatus? _networkStatus;
   bool _isLoading = true;
   String? _connectingSsid;
   String? _errorMessage;
@@ -40,13 +42,152 @@ class _WifiSetupScreenState extends State<WifiSetupScreen> {
       _errorMessage = null;
     });
 
-    final networks = await widget.wifiService.getAvailableNetworks();
+    final results = await Future.wait([
+      widget.wifiService.getAvailableNetworks(),
+      widget.wifiService.getSetupApStatus(),
+      widget.wifiService.getNetworkStatus(),
+    ]);
     if (mounted) {
       setState(() {
-        _networks = networks;
+        _networks = results[0] as List<WifiNetwork>;
+        _apStatus = results[1] as SetupApStatus?;
+        _networkStatus = results[2] as NetworkConnectivityStatus?;
         _isLoading = false;
       });
     }
+  }
+
+  void _showHiddenNetworkDialog() {
+    final ssidController = TextEditingController();
+    final passwordController = TextEditingController();
+    final pinController = TextEditingController();
+    bool obscurePassword = true;
+    String? localError;
+    final scaffoldMessenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final isBusy = _connectingSsid == '__hidden__';
+          return AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.lg)),
+            title: const Text(
+              'Join Hidden Wi-Fi Network',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: ssidController,
+                    enabled: !isBusy,
+                    decoration: const InputDecoration(
+                      labelText: 'Network Name (SSID)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  TextField(
+                    controller: passwordController,
+                    obscureText: obscurePassword,
+                    enabled: !isBusy,
+                    decoration: InputDecoration(
+                      labelText: 'Wi-Fi Password',
+                      border: const OutlineInputBorder(),
+                      suffixIcon: IconButton(
+                        icon: Icon(obscurePassword ? Icons.visibility_off : Icons.visibility),
+                        onPressed: () => setDialogState(() => obscurePassword = !obscurePassword),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  TextField(
+                    controller: pinController,
+                    enabled: !isBusy,
+                    decoration: const InputDecoration(
+                      labelText: 'Device Setup PIN (if required)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (localError != null) ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(localError!, style: const TextStyle(color: AppColors.statusError, fontSize: 12)),
+                  ],
+                  if (isBusy) ...[
+                    const SizedBox(height: AppSpacing.md),
+                    const CircularProgressIndicator(color: AppColors.primary),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: isBusy ? null : () => Navigator.pop(dialogCtx),
+                child: const Text('Cancel', style: TextStyle(color: AppColors.textMuted)),
+              ),
+              ElevatedButton(
+                onPressed: isBusy
+                    ? null
+                    : () async {
+                        final ssid = ssidController.text.trim();
+                        final pw = passwordController.text.trim();
+                        final pin = pinController.text.trim();
+                        if (ssid.isEmpty) {
+                          setDialogState(() => localError = 'Please enter network name.');
+                          return;
+                        }
+                        setDialogState(() {
+                          _connectingSsid = '__hidden__';
+                          localError = null;
+                        });
+                        final result = await widget.wifiService.connectToNetwork(
+                          ssid,
+                          pw,
+                          pin: pin.isEmpty ? null : pin,
+                          hidden: true,
+                        );
+                        if (dialogCtx.mounted) Navigator.pop(dialogCtx);
+                        if (!mounted) return;
+                        setState(() => _connectingSsid = null);
+                        if (result.success) {
+                          if (result.ipAddress != null && widget.deviceService != null) {
+                            widget.deviceService!.setBaseUrl('http://${result.ipAddress}:8000');
+                          }
+                          final verified = widget.deviceService == null
+                              ? true
+                              : await widget.deviceService!.validateConnection();
+                          if (!mounted) return;
+                          if (verified) {
+                            scaffoldMessenger.showSnackBar(
+                              SnackBar(
+                                content: Text('HemoPi connected to $ssid.'),
+                                backgroundColor: AppColors.statusSuccess,
+                              ),
+                            );
+                            navigator.pushReplacementNamed(AppRoutes.connectionValidation);
+                          } else {
+                            setState(() {
+                              _errorMessage =
+                                  'Wi-Fi joined "$ssid", but HemoPi could not be verified yet. Retry discovery or use Setup AP recovery.';
+                            });
+                          }
+                        } else {
+                          setState(() {
+                            _errorMessage = 'Could not connect HemoPi to "$ssid": ${result.message}';
+                          });
+                        }
+                      },
+                child: const Text('Connect'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   String _formatSignalLabel(String rawSignal) {
@@ -225,12 +366,75 @@ class _WifiSetupScreenState extends State<WifiSetupScreen> {
       ),
       body: Column(
         children: [
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
-            child: ClinicalNoticeBanner.info(
-              title: 'Clinic Local Network',
-              message:
-                  'Connect HemoPi to your clinic Wi-Fi. The phone and the HemoPi instrument must be on the same local network for reliable communication.',
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+            child: Column(
+              children: [
+                const ClinicalNoticeBanner.info(
+                  title: 'Local Wi-Fi Network',
+                  message:
+                      'Connect HemoPi to any compatible Wi-Fi (home, hospital, office, or phone hotspot). Internet access is not required for local measurements.',
+                ),
+                if (_networkStatus != null) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(AppSpacing.sm),
+                      child: Wrap(
+                        spacing: AppSpacing.sm,
+                        runSpacing: 4,
+                        children: [
+                          _StatusChip(label: 'Wi-Fi', ok: _networkStatus!.wifiLinkConnected),
+                          _StatusChip(label: 'IP Assigned', ok: _networkStatus!.ipAssigned),
+                          _StatusChip(label: 'Backend', ok: _networkStatus!.backendReachable),
+                          _StatusChip(
+                            label: _networkStatus!.internetAvailable == true
+                                ? 'Internet'
+                                : 'Internet (Optional)',
+                            ok: _networkStatus!.internetAvailable == true,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                if (_apStatus != null) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(AppSpacing.sm),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _apStatus!.apActive
+                                ? 'Setup AP Active (${_apStatus!.security})'
+                                : (_apStatus!.apEnabled
+                                    ? 'Setup AP Standby (${_apStatus!.security})'
+                                    : 'Setup AP Disabled'),
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _apStatus!.apActive && _apStatus!.apIp != null
+                                ? 'Connect phone to ${_apStatus!.ssidPrefix}* and open ${_apStatus!.apIp}.'
+                                : 'If Wi-Fi provisioning fails, HemoPi keeps the protected setup AP available for recovery.',
+                            style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: _showHiddenNetworkDialog,
+                    icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                    label: const Text('Join Hidden Network'),
+                  ),
+                ),
+              ],
             ),
           ),
           if (_errorMessage != null)
@@ -270,13 +474,15 @@ class _WifiSetupScreenState extends State<WifiSetupScreen> {
                     ),
                   )
                 : _networks.isEmpty
-                    ? StateView(
-                        icon: Icons.wifi_find_rounded,
-                        title: 'No Wi-Fi Networks Detected',
-                        description:
-                            'Ensure the HemoPi instrument is powered on and within range of your clinic Wi-Fi router.',
-                        actionLabel: 'Scan Again',
-                        onAction: _scanNetworks,
+                    ? SingleChildScrollView(
+                        child: StateView(
+                          icon: Icons.wifi_find_rounded,
+                          title: 'No Wi-Fi Networks Detected',
+                          description:
+                              'Ensure the HemoPi instrument is powered on and within range of your Wi-Fi router or hotspot.',
+                          actionLabel: 'Scan Again',
+                          onAction: _scanNetworks,
+                        ),
                       )
                     : ListView.separated(
                         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.xs),
@@ -326,6 +532,26 @@ class _WifiSetupScreenState extends State<WifiSetupScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _StatusChip extends StatelessWidget {
+  final String label;
+  final bool ok;
+
+  const _StatusChip({required this.label, required this.ok});
+
+  @override
+  Widget build(BuildContext context) {
+    return Chip(
+      avatar: Icon(
+        ok ? Icons.check_circle_rounded : Icons.info_outline_rounded,
+        size: 16,
+        color: ok ? AppColors.statusSuccess : AppColors.textMuted,
+      ),
+      label: Text(label, style: const TextStyle(fontSize: 11)),
+      visualDensity: VisualDensity.compact,
     );
   }
 }

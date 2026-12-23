@@ -1,6 +1,46 @@
 import '../models/wifi_network.dart';
 import '../network/api_client.dart';
 
+class SetupApStatus {
+  final bool apEnabled;
+  final bool apActive;
+  final String? apIp;
+  final String ssidPrefix;
+  final String security;
+
+  const SetupApStatus({
+    required this.apEnabled,
+    required this.apActive,
+    this.apIp,
+    this.ssidPrefix = 'HemoPi-Setup-',
+    this.security = 'WPA2-PSK',
+  });
+}
+
+class NetworkConnectivityStatus {
+  final String status;
+  final String mode;
+  final String? ipAddress;
+  final String? ssid;
+  final bool wifiLinkConnected;
+  final bool ipAssigned;
+  final bool backendReachable;
+  final bool? internetAvailable;
+  final bool apActive;
+
+  const NetworkConnectivityStatus({
+    required this.status,
+    required this.mode,
+    this.ipAddress,
+    this.ssid,
+    this.wifiLinkConnected = false,
+    this.ipAssigned = false,
+    this.backendReachable = true,
+    this.internetAvailable,
+    this.apActive = false,
+  });
+}
+
 class WifiConnectResult {
   final bool success;
   final String code;
@@ -17,13 +57,58 @@ class WifiConnectResult {
 
 abstract class WifiService {
   Future<List<WifiNetwork>> getAvailableNetworks();
-  Future<WifiConnectResult> connectToNetwork(String ssid, String password, {String? pin});
+  Future<WifiConnectResult> connectToNetwork(
+    String ssid,
+    String password, {
+    String? pin,
+    bool hidden = false,
+  });
+  Future<SetupApStatus?> getSetupApStatus() async => null;
+  Future<NetworkConnectivityStatus?> getNetworkStatus() async => null;
 }
 
 class HttpWifiService implements WifiService {
   final ApiClient apiClient;
 
   HttpWifiService({ApiClient? client}) : apiClient = client ?? ApiClient();
+
+  @override
+  Future<SetupApStatus?> getSetupApStatus() async {
+    try {
+      final res = await apiClient.get('/api/network/ap/status');
+      if (res is Map<String, dynamic>) {
+        return SetupApStatus(
+          apEnabled: res['ap_enabled'] == true,
+          apActive: res['ap_active'] == true,
+          apIp: res['ap_ip']?.toString(),
+          ssidPrefix: res['ssid_prefix']?.toString() ?? 'HemoPi-Setup-',
+          security: res['security']?.toString() ?? 'WPA2-PSK',
+        );
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  @override
+  Future<NetworkConnectivityStatus?> getNetworkStatus() async {
+    try {
+      final res = await apiClient.get('/api/network/status');
+      if (res is Map<String, dynamic>) {
+        return NetworkConnectivityStatus(
+          status: res['status']?.toString() ?? res['connection_state']?.toString() ?? 'UNKNOWN',
+          mode: res['mode']?.toString() ?? 'offline',
+          ipAddress: res['ip_address']?.toString(),
+          ssid: res['ssid']?.toString(),
+          wifiLinkConnected: res['wifi_link_connected'] == true,
+          ipAssigned: res['ip_assigned'] == true,
+          backendReachable: res['backend_reachable'] != false,
+          internetAvailable: res['internet_available'] is bool ? res['internet_available'] as bool : null,
+          apActive: res['hotspot_active'] == true,
+        );
+      }
+    } catch (_) {}
+    return null;
+  }
 
   @override
   Future<List<WifiNetwork>> getAvailableNetworks() async {
@@ -53,11 +138,17 @@ class HttpWifiService implements WifiService {
   }
 
   @override
-  Future<WifiConnectResult> connectToNetwork(String ssid, String password, {String? pin}) async {
+  Future<WifiConnectResult> connectToNetwork(
+    String ssid,
+    String password, {
+    String? pin,
+    bool hidden = false,
+  }) async {
     try {
       final Map<String, dynamic> body = {
         'ssid': ssid,
         'password': password,
+        'hidden': hidden,
       };
       if (pin != null && pin.trim().isNotEmpty) {
         body['pin'] = pin.trim();
@@ -84,6 +175,8 @@ class HttpWifiService implements WifiService {
             userMsg = 'Invalid device setup PIN. Check the code on the HemoPi label.';
           } else if (code == 'INVALID_CREDENTIALS') {
             userMsg = 'Incorrect Wi-Fi password. Check credentials and try again.';
+          } else if (code == 'DHCP_LEASE_MISSING') {
+            userMsg = 'Connected to Wi-Fi but no IP address was assigned. HemoPi kept setup AP recovery available.';
           } else if (code == 'SSID_NOT_FOUND') {
             userMsg = 'Wi-Fi network was not found or out of range.';
           } else if (code == 'CONNECTION_TIMEOUT') {
