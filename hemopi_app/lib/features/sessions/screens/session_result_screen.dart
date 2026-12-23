@@ -168,6 +168,21 @@ class SessionResultScreen extends StatelessWidget {
 
             OutlinedButton(
               onPressed: () {
+                Navigator.pushNamed(
+                  context,
+                  AppRoutes.research,
+                  arguments: {
+                    'session_id': session.sessionId,
+                    'patient_id': session.patientId,
+                  },
+                );
+              },
+              child: const Text('Research & Lab Reference'),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+
+            OutlinedButton(
+              onPressed: () {
                 Navigator.pushNamed(context, AppRoutes.sessionHistory);
               },
               child: const Text('View All Sessions'),

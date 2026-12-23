@@ -31,6 +31,8 @@ import '../features/reports/screens/recent_reports_screen.dart';
 import '../features/reports/screens/report_history_screen.dart';
 import '../features/reports/screens/report_details_screen.dart';
 import '../features/storage/screens/local_storage_management_screen.dart';
+import '../features/research/research_screen.dart';
+import '../features/research/research_service.dart';
 
 class HemoPiApp extends StatelessWidget {
   final DeviceService deviceService;
@@ -166,6 +168,17 @@ class HemoPiApp extends StatelessWidget {
                 patientService: patientService,
                 sessionService: sessionService,
                 reportService: reportService,
+              ),
+            );
+          case AppRoutes.research:
+            final args = settings.arguments as Map<String, dynamic>? ?? {};
+            final sessionId = args['session_id']?.toString() ?? 'PENDING_SESSION';
+            final patientId = args['patient_id']?.toString() ?? 'UNKNOWN';
+            return MaterialPageRoute(
+              builder: (_) => ResearchSessionScreen(
+                sessionId: sessionId,
+                anonymisedPatientId: patientId,
+                researchService: HttpResearchService(),
               ),
             );
           default:

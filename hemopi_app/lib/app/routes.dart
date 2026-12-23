@@ -20,4 +20,5 @@ class AppRoutes {
   static const String reportHistory = '/report-history';
   static const String reportDetails = '/report-details';
   static const String localStorageManagement = '/local-storage-management';
+  static const String research = '/research';
 }

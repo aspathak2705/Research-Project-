@@ -78,6 +78,21 @@ class PatientDetailScreen extends StatelessWidget {
                       );
                     },
                   ),
+                  const SizedBox(height: AppSpacing.xs),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.science_outlined, size: 20),
+                    label: const Text('Research & Lab Reference'),
+                    onPressed: () {
+                      Navigator.pushNamed(
+                        context,
+                        AppRoutes.research,
+                        arguments: {
+                          'patient_id': patient.patientId,
+                          'session_id': 'PENDING_${patient.patientId}',
+                        },
+                      );
+                    },
+                  ),
                 ],
               ),
             ),

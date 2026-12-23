@@ -21,8 +21,15 @@
 
 ## FastAPI Routes (`backend/api/research.py`)
 - `GET /api/research/models/status`
-- `GET /api/research/dataset/status`
-- `GET /api/research/sessions/{session_id}/prediction`
-- `POST /api/research/sessions/{session_id}/laboratory-results`
+- `GET /api/research/dataset/status` (reads real persisted raw/processed/lab/pairing counts; raises HTTP `500` on corrupted JSON)
+- `POST /api/research/sessions/{session_id}/process` (idempotent; preserves raw files)
+- `GET /api/research/sessions/{session_id}/features`
+- `GET /api/research/sessions/{session_id}/prediction` (records `dataset_id` / `dataset_version` provenance)
+- `POST /api/research/sessions/{session_id}/laboratory-results` *(auth: `X-HemoPi-PIN` + `X-Staff-Id`)*
 - `GET /api/research/sessions/{session_id}/laboratory-results`
-- `POST /api/research/laboratory-results/{record_id}/verify`
+- `POST /api/research/laboratory-results/{record_id}/verify` *(auth: `X-HemoPi-PIN` + `X-Staff-Id`)*
+- `POST /api/research/laboratory-results/{record_id}/correct` *(auth: `X-HemoPi-PIN` + `X-Staff-Id`; resets verification)*
+- `POST /api/research/sessions/{session_id}/pair-laboratory` *(auth: `X-HemoPi-PIN` + `X-Staff-Id`; prevents duplicates; stays `pending_review` if `HEMOPI_PAIRING_MAX_INTERVAL_HOURS` undefined)*
+
+## Transport & Auth Note (F-10)
+Write/verify/correct/pair endpoints require constant-time verified `X-HemoPi-PIN` plus `X-Staff-Id` header (never trusts client-supplied body `recorded_by`). Before collecting real participant data on clinic/hospital Wi-Fi, deploy TLS/HTTPS reverse proxy, strict CORS allowlist, per-user RBAC, and Git history cleanup of `data/setup_pin.txt` & `data/patients.json`.

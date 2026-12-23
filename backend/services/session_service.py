@@ -215,6 +215,20 @@ class SessionBackendService:
             if not cls._save_sessions(sessions):
                 return None, "PERSISTENCE_FAILED: Measurement completed but failed to save session record to disk."
 
+            # 6. Persist complete raw sensor arrays for Phase 3 ML pipeline (non-destructive)
+            try:
+                from backend.config import DATA_DIR
+                from backend.ml.pipeline_service import ResearchPipelineService
+                is_sim = bool(getattr(ctrl.sensor_manager, "is_simulated", False) is True)
+                ResearchPipelineService(Path(DATA_DIR) / "research").persist_raw_session(
+                    session_id=session_id,
+                    anonymised_patient_id=normalized_patient,
+                    evaluated_samples=res.evaluated_samples,
+                    provenance="synthetic_test" if is_sim else "physical_sensor",
+                )
+            except Exception as ml_exc:
+                LOGGER.warning("Research raw array persistence skipped for %s: %s", session_id, ml_exc)
+
             return session_record, None
 
         except HardwareError as hw_err:
