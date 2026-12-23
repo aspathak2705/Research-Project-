@@ -237,7 +237,7 @@ def get_pilot_status():
 
 @router.get("/pilot/dataset-analysis")
 def get_pilot_dataset_analysis():
-    summary_path = Path(__file__).resolve().parents[2] / "docs" / "pilot" / "comparison_dataset_summary.json"
+    summary_path = Path(__file__).resolve().parents[1] / "ml" / "comparison_dataset_summary.json"
     if not summary_path.exists():
         raise HTTPException(status_code=404, detail="COMPARISON_SUMMARY_NOT_FOUND")
     import json

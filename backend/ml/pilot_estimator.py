@@ -192,6 +192,19 @@ class PilotEstimationEngine:
         if persist:
             with self._lock:
                 records = self._load()
+                existing = next(
+                    (r for r in reversed(records) if r.get("research_session_id") == research_session_id),
+                    None,
+                )
+                if (
+                    existing is not None
+                    and existing.get("status") == result["status"]
+                    and existing.get("hb_estimate") == result["hb_estimate"]
+                    and existing.get("rbc_estimate") == result["rbc_estimate"]
+                    and existing.get("hb_estimator_version") == result["hb_estimator_version"]
+                    and existing.get("rbc_estimator_version") == result["rbc_estimator_version"]
+                ):
+                    return existing
                 records.append(result)
                 self._save(records)
         return result
