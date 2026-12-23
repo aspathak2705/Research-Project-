@@ -10,6 +10,8 @@ enum ApiExceptionType {
   requestTimeout,
   invalidResponse,
   acquisitionNotReady,
+  unauthorized,
+  forbidden,
   serverError,
   unknown,
 }
@@ -32,6 +34,7 @@ class ApiException implements Exception {
 class ApiClient {
   String baseUrl;
   final http.Client _client;
+  String? _authToken;
 
   ApiClient({
     this.baseUrl = 'http://hemopi.local:8000',
@@ -39,6 +42,27 @@ class ApiClient {
   }) : _client = client ?? http.Client();
 
   http.Client get httpClient => _client;
+
+  void setAuthToken(String? token) {
+    _authToken = (token != null && token.trim().isNotEmpty) ? token.trim() : null;
+  }
+
+  void clearAuthToken() {
+    _authToken = null;
+  }
+
+  bool get hasAuthToken => _authToken != null;
+
+  Map<String, String> _headers({bool jsonBody = false}) {
+    final headers = <String, String>{};
+    if (jsonBody) {
+      headers['Content-Type'] = 'application/json';
+    }
+    if (_authToken != null) {
+      headers['Authorization'] = 'Bearer $_authToken';
+    }
+    return headers;
+  }
 
   dynamic parseJson(String body) {
     if (body.isEmpty) return null;
@@ -48,7 +72,9 @@ class ApiClient {
   Future<dynamic> get(String endpoint) async {
     final uri = Uri.parse('$baseUrl$endpoint');
     try {
-      final response = await _client.get(uri).timeout(const Duration(seconds: 4));
+      final response = await _client
+          .get(uri, headers: _headers())
+          .timeout(const Duration(seconds: 4));
       return _handleResponse(response);
     } on TimeoutException {
       throw const ApiException(
@@ -75,7 +101,7 @@ class ApiClient {
       final response = await _client
           .post(
             uri,
-            headers: {'Content-Type': 'application/json'},
+            headers: _headers(jsonBody: true),
             body: jsonEncode(body),
           )
           .timeout(const Duration(seconds: 45));
@@ -120,7 +146,19 @@ class ApiClient {
         }
       } catch (_) {}
 
-      if (response.statusCode == 409) {
+      if (response.statusCode == 401) {
+        throw ApiException(
+          type: ApiExceptionType.unauthorized,
+          message: msg,
+          statusCode: 401,
+        );
+      } else if (response.statusCode == 403) {
+        throw ApiException(
+          type: ApiExceptionType.forbidden,
+          message: msg,
+          statusCode: 403,
+        );
+      } else if (response.statusCode == 409) {
         throw ApiException(
           type: ApiExceptionType.acquisitionNotReady,
           message: msg,

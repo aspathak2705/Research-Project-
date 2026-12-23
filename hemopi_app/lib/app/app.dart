@@ -33,6 +33,8 @@ import '../features/reports/screens/report_details_screen.dart';
 import '../features/storage/screens/local_storage_management_screen.dart';
 import '../features/research/research_screen.dart';
 import '../features/research/research_service.dart';
+import '../features/auth/auth_service.dart';
+import '../features/auth/staff_login_screen.dart';
 
 class HemoPiApp extends StatelessWidget {
   final DeviceService deviceService;
@@ -42,6 +44,8 @@ class HemoPiApp extends StatelessWidget {
   final SessionService sessionService;
   final DiagnosticsService diagnosticsService;
   final ReportService reportService;
+  final AuthService? authService;
+  final ResearchService? researchService;
 
   const HemoPiApp({
     super.key,
@@ -52,6 +56,8 @@ class HemoPiApp extends StatelessWidget {
     required this.sessionService,
     required this.diagnosticsService,
     required this.reportService,
+    this.authService,
+    this.researchService,
   });
 
   @override
@@ -170,6 +176,12 @@ class HemoPiApp extends StatelessWidget {
                 reportService: reportService,
               ),
             );
+          case AppRoutes.staffLogin:
+            return MaterialPageRoute(
+              builder: (_) => StaffLoginScreen(
+                authService: authService ?? HttpAuthService(apiClient: HttpDeviceService().apiClient),
+              ),
+            );
           case AppRoutes.research:
             final args = settings.arguments as Map<String, dynamic>? ?? {};
             final sessionId = args['session_id']?.toString() ?? 'PENDING_SESSION';
@@ -178,7 +190,8 @@ class HemoPiApp extends StatelessWidget {
               builder: (_) => ResearchSessionScreen(
                 sessionId: sessionId,
                 anonymisedPatientId: patientId,
-                researchService: HttpResearchService(),
+                researchService: researchService ?? HttpResearchService(),
+                authService: authService,
               ),
             );
           default:

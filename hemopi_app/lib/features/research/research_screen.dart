@@ -1,20 +1,24 @@
 import 'package:flutter/material.dart';
 import '../../app/design_tokens.dart';
+import '../../app/routes.dart';
 import '../../shared/widgets/clinical_notice_banner.dart';
 import '../../shared/widgets/clinical_scaffold.dart';
 import '../../shared/widgets/custom_card.dart';
+import '../auth/auth_service.dart';
 import 'research_service.dart';
 
 class ResearchSessionScreen extends StatefulWidget {
   final String sessionId;
   final String anonymisedPatientId;
   final ResearchService researchService;
+  final AuthService? authService;
 
   const ResearchSessionScreen({
     super.key,
     required this.sessionId,
     required this.anonymisedPatientId,
     required this.researchService,
+    this.authService,
   });
 
   @override
@@ -99,6 +103,42 @@ class _ResearchSessionScreenState extends State<ResearchSessionScreen> {
     });
   }
 
+  Widget _buildAuthCard() {
+    final auth = widget.authService;
+    if (auth == null) return const SizedBox.shrink();
+    final session = auth.currentSession;
+    return CustomCard(
+      title: session != null ? 'Signed In: ${session.staffId}' : 'Staff Authentication Required',
+      subtitle: session != null
+          ? 'Role: ${session.role} (backend authoritative)'
+          : 'Sign in with individual credentials before submitting or verifying labs',
+      trailing: session != null
+          ? TextButton(
+              onPressed: () async {
+                await auth.logout();
+                if (mounted) setState(() {});
+              },
+              child: const Text('Logout'),
+            )
+          : ElevatedButton(
+              style: ElevatedButton.styleFrom(minimumSize: const Size(80, 36)),
+              onPressed: () async {
+                await Navigator.pushNamed(context, AppRoutes.staffLogin);
+                if (mounted) setState(() {});
+              },
+              child: const Text('Sign In'),
+            ),
+      child: Text(
+        session != null && session.canVerifyOrCorrect
+            ? 'Authorized for lab submission, verification, and correction.'
+            : (session != null
+                ? 'Authorized for lab submission. Verification requires lab_verifier or admin role.'
+                : 'No active bearer session.'),
+        style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final pred = _prediction;
@@ -111,6 +151,8 @@ class _ResearchSessionScreenState extends State<ResearchSessionScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  _buildAuthCard(),
+                  if (widget.authService != null) const SizedBox(height: AppSpacing.md),
                   const ClinicalNoticeBanner.gated(
                     title: 'Research-Only Disclaimer',
                     message:

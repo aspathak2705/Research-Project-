@@ -8,6 +8,8 @@ import 'core/services/measurement_service.dart';
 import 'core/services/session_service.dart';
 import 'core/services/diagnostics_service.dart';
 import 'core/services/report_service.dart';
+import 'features/auth/auth_service.dart';
+import 'features/research/research_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -21,6 +23,8 @@ void main() {
   final sessionService = AndroidLocalSessionService(apiClient: apiClient);
   final diagnosticsService = HttpDiagnosticsService(client: apiClient);
   final reportService = AndroidLocalReportService();
+  final authService = HttpAuthService(apiClient: apiClient);
+  final researchService = HttpResearchService(client: apiClient);
 
   runApp(HemoPiApp(
     deviceService: deviceService,
@@ -30,5 +34,7 @@ void main() {
     sessionService: sessionService,
     diagnosticsService: diagnosticsService,
     reportService: reportService,
+    authService: authService,
+    researchService: researchService,
   ));
 }
