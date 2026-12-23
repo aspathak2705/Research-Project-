@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.api import health, network, device, patients, sessions, diagnostics
+from backend.api import health, network, device, patients, sessions, diagnostics, research
 
 app = FastAPI(
     title="HemoPi Backend API",
@@ -23,6 +23,7 @@ app.include_router(device.router)
 app.include_router(patients.router)
 app.include_router(sessions.router)
 app.include_router(diagnostics.router)
+app.include_router(research.router)
 
 @app.get("/")
 def root():
