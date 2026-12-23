@@ -75,10 +75,10 @@ class SensorManager:
 
     @property
     def is_simulated(self) -> bool:
-        return bool(
-            getattr(self.max30102, "is_simulated", False)
-            or getattr(self.as7341, "is_simulated", False)
-            or getattr(self.i2c_bus, "is_simulated", False)
+        return (
+            getattr(self.max30102, "is_simulated", False) is True
+            or getattr(self.as7341, "is_simulated", False) is True
+            or getattr(self.i2c_bus, "is_simulated", False) is True
         )
 
     def self_test(self) -> tuple[SelfTestStatus, str]:
@@ -121,11 +121,34 @@ class SensorManager:
             time.sleep(delay_seconds)
         return False
 
+    def _read_latest_max30102(self):
+        # Drain queued FIFO samples accumulated during AS7341 integration so we pick
+        # the freshest frame instead of the oldest buffered sample and avoid carry-over overflow.
+        if hasattr(self.max30102, "available_samples") and hasattr(self.max30102, "read_batch_samples"):
+            avail = self.max30102.available_samples()
+            if isinstance(avail, int) and avail > 1:
+                batch = self.max30102.read_batch_samples(max_samples=32)
+                if batch:
+                    latest = batch[-1]
+                    max_ovf = max(r.overflow_count for r in batch)
+                    if max_ovf > latest.overflow_count:
+                        from hardware.max30102 import Max30102Reading
+                        return Max30102Reading(
+                            red=latest.red,
+                            ir=latest.ir,
+                            finger_detected=latest.finger_detected,
+                            overflow_count=max_ovf,
+                            fresh=latest.fresh,
+                            timestamp=latest.timestamp,
+                        )
+                    return latest
+        return self.max30102.read_sample_reading()
+
     def collect(self, patient: str) -> UnifiedSample:
-        # Read slower AS7341 spectral integration first, then pull freshest MAX30102 PPG frame
-        # to minimize temporal skew and drain FIFO accumulated during integration.
+        # Read slower AS7341 spectral integration first, then drain MAX30102 FIFO to latest frame
+        # to minimize temporal skew and prevent carry-over FIFO accumulation.
         as_sample = self.as7341.read_sample()
-        max_reading = self.max30102.read_sample_reading()
+        max_reading = self._read_latest_max30102()
         channels = as_sample.channels
 
         return UnifiedSample(

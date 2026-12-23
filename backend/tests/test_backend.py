@@ -80,27 +80,32 @@ class TestBackendEndpoints(unittest.TestCase):
         self.assertEqual(data["code"], "INVALID_CREDENTIALS")
 
     def test_patients_crud_and_duplicate(self):
-        patient_id = f"TEST_PATIENT_{int(time.time() * 1000)}"
-        # Initial creation
-        create_res = self.client.post("/api/patients", json={
-            "patient_id": patient_id,
-            "age": 28,
-            "sex": "Female",
-            "notes": "Research participant"
-        })
-        self.assertEqual(create_res.status_code, 200)
-        self.assertEqual(create_res.json()["patient_id"], patient_id)
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            temp_patients = os.path.join(tmp, "patients.json")
+            with patch("backend.services.patient_service.PATIENTS_FILE", temp_patients):
+                patient_id = f"TEST_PATIENT_{int(time.time() * 1000)}"
+                # Initial creation
+                create_res = self.client.post("/api/patients", json={
+                    "patient_id": patient_id,
+                    "age": 28,
+                    "sex": "Female",
+                    "notes": "Research participant"
+                })
+                self.assertEqual(create_res.status_code, 200)
+                self.assertEqual(create_res.json()["patient_id"], patient_id)
 
-        # Duplicate creation attempt
-        dup_res = self.client.post("/api/patients", json={
-            "patient_id": patient_id
-        })
-        self.assertEqual(dup_res.status_code, 409)
+                # Duplicate creation attempt
+                dup_res = self.client.post("/api/patients", json={
+                    "patient_id": patient_id
+                })
+                self.assertEqual(dup_res.status_code, 409)
 
-        # Retrieval
-        get_res = self.client.get(f"/api/patients/{patient_id}")
-        self.assertEqual(get_res.status_code, 200)
-        self.assertEqual(get_res.json()["patient_id"], patient_id)
+                # Retrieval
+                get_res = self.client.get(f"/api/patients/{patient_id}")
+                self.assertEqual(get_res.status_code, 200)
+                self.assertEqual(get_res.json()["patient_id"], patient_id)
 
     def test_session_gating(self):
         res = self.client.post("/api/sessions", json={"patient_id": "TEST_PATIENT_999"})

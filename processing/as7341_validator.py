@@ -28,15 +28,20 @@ EXPECTED_CHANNELS = ("415", "445", "480", "515", "555", "590", "630", "680")
 _CHANNEL_ALIASES = {f"AS7341_{ch}nm": ch for ch in EXPECTED_CHANNELS}
 
 
-def _normalize_channel_keys(channels: dict[str, Any]) -> dict[str, Any]:
-    """Accept both driver keys ('415') and UnifiedSample keys ('AS7341_415nm')."""
+def _normalize_channel_keys(channels: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Accept both driver keys ('415') and UnifiedSample keys ('AS7341_415nm').
+
+    Returns (normalized_dict, duplicate_canonical_keys). Never silently merges
+    conflicting aliases such as having both '415' and 'AS7341_415nm'.
+    """
     normalized: dict[str, Any] = {}
+    duplicates: list[str] = []
     for k, v in channels.items():
-        if k in _CHANNEL_ALIASES:
-            normalized[_CHANNEL_ALIASES[k]] = v
-        else:
-            normalized[k] = v
-    return normalized
+        canonical = _CHANNEL_ALIASES.get(k, k)
+        if canonical in normalized:
+            duplicates.append(canonical)
+        normalized[canonical] = v
+    return normalized, duplicates
 
 
 @dataclass(frozen=True)
@@ -102,9 +107,14 @@ class AS7341Validator:
                 saturated_channels=[],
             )
 
-        channels = _normalize_channel_keys(channels)
+        channels, duplicate_keys = _normalize_channel_keys(channels)
+        if duplicate_keys:
+            reasons.append(AS7341_INVALID_CHANNEL_SET)
         if history:
-            history = [_normalize_channel_keys(h) if isinstance(h, dict) else h for h in history]
+            history = [
+                _normalize_channel_keys(h)[0] if isinstance(h, dict) else h
+                for h in history
+            ]
 
         # Check 1: Channel set completeness and validity
         for ch in EXPECTED_CHANNELS:

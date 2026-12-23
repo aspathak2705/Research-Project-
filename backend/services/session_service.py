@@ -73,29 +73,35 @@ class SessionBackendService:
 
         bus = I2CBus()
         shared_bus = bus.connect()
+        try:
+            sensor_manager = SensorManager(
+                max30102=MAX30102Sensor(shared_bus=shared_bus),
+                as7341=AS7341Sensor(shared_bus=shared_bus),
+                i2c_bus=bus,
+            )
+            as7341_validator = AS7341Validator()
+            max30102_validator = MAX30102Validator()
+            session_validator = SessionValidator()
 
-        sensor_manager = SensorManager(
-            max30102=MAX30102Sensor(shared_bus=shared_bus),
-            as7341=AS7341Sensor(shared_bus=shared_bus),
-            i2c_bus=bus,
-        )
-        as7341_validator = AS7341Validator()
-        max30102_validator = MAX30102Validator()
-        session_validator = SessionValidator()
+            patient_manager = PatientDataManager(settings.raw_data_root / "Patient_Data")
+            csv_storage = CSVStorage()
+            diagnostic_storage = DiagnosticStorage(settings.data_root)
 
-        patient_manager = PatientDataManager(settings.raw_data_root / "Patient_Data")
-        csv_storage = CSVStorage()
-        diagnostic_storage = DiagnosticStorage(settings.data_root)
-
-        return DeviceController(
-            sensor_manager=sensor_manager,
-            as7341_validator=as7341_validator,
-            max30102_validator=max30102_validator,
-            session_validator=session_validator,
-            patient_manager=patient_manager,
-            csv_storage=csv_storage,
-            diagnostic_storage=diagnostic_storage,
-        )
+            return DeviceController(
+                sensor_manager=sensor_manager,
+                as7341_validator=as7341_validator,
+                max30102_validator=max30102_validator,
+                session_validator=session_validator,
+                patient_manager=patient_manager,
+                csv_storage=csv_storage,
+                diagnostic_storage=diagnostic_storage,
+            )
+        except Exception:
+            try:
+                bus.close()
+            except Exception:
+                pass
+            raise
 
     @classmethod
     def create_session(
