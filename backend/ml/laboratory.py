@@ -150,6 +150,7 @@ class LaboratoryService:
                 "is_complete": complete,
                 "warnings": warnings,
                 "state": LabRecordState.ENTERED.value,
+                "lab_version": 1,
                 "created_at": now,
                 "verified_by": None,
                 "verified_at": None,
@@ -206,6 +207,7 @@ class LaboratoryService:
                         rec["actual_mch"] = actual_mch
                     # Corrected records require re-verification before training eligibility.
                     rec["state"] = LabRecordState.CORRECTED.value
+                    rec["lab_version"] = int(rec.get("lab_version", 1)) + 1
                     rec["verified_by"] = None
                     rec["verified_at"] = None
                     self._save(records)

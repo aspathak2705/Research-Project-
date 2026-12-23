@@ -83,6 +83,7 @@ def pair_session_with_lab(
         "status": PairingStatus.PAIRED_VERIFIED.value,
         "research_session_id": session_meta.get("research_session_id"),
         "lab_record_id": lab_record.get("record_id"),
+        "lab_version": int(lab_record.get("lab_version", 1)),
         "anonymised_patient_id": session_meta.get("anonymised_patient_id"),
         "delta_hours": round(delta_hours, 2),
         "actual_hgb": lab_record.get("actual_hgb"),

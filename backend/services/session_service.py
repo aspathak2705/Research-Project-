@@ -219,15 +219,23 @@ class SessionBackendService:
             try:
                 from backend.config import DATA_DIR
                 from backend.ml.pipeline_service import ResearchPipelineService
-                is_sim = bool(getattr(ctrl.sensor_manager, "is_simulated", False) is True)
+                sm = getattr(ctrl, "sensor_manager", None)
+                as_dev = getattr(sm, "as7341", None) if sm is not None else None
+                is_sim = bool(getattr(sm, "is_simulated", False) is True)
+                actual_it = getattr(as_dev, "integration_time_ms", None)
+                actual_gain = getattr(as_dev, "gain", None)
                 ResearchPipelineService(Path(DATA_DIR) / "research").persist_raw_session(
                     session_id=session_id,
                     anonymised_patient_id=normalized_patient,
                     evaluated_samples=res.evaluated_samples,
                     provenance="synthetic_test" if is_sim else "physical_sensor",
+                    integration_time_ms=actual_it if isinstance(actual_it, (int, float)) else None,
+                    gain=actual_gain if isinstance(actual_gain, (int, float)) else None,
                 )
+                session_record["research_persistence_status"] = "PERSISTED"
             except Exception as ml_exc:
-                LOGGER.warning("Research raw array persistence skipped for %s: %s", session_id, ml_exc)
+                LOGGER.warning("Research raw array persistence failed for %s: %s", session_id, ml_exc)
+                session_record["research_persistence_status"] = f"FAILED: {type(ml_exc).__name__}"
 
             return session_record, None
 

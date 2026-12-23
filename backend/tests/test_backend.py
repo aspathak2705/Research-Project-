@@ -183,6 +183,7 @@ class TestBackendEndpoints(unittest.TestCase):
     def test_wifi_connect_authorization_pin(self, mock_run):
         import os
         from backend.services.network_manager import NetworkManagerService
+        prev_pin_env = os.environ.get("HEMOPI_REQUIRE_PIN")
         os.environ["HEMOPI_REQUIRE_PIN"] = "1"
         try:
             # 1. Invalid PIN rejected
@@ -209,7 +210,10 @@ class TestBackendEndpoints(unittest.TestCase):
             self.assertEqual(res.status_code, 200)
             self.assertEqual(res.json()["status"], "ok")
         finally:
-            os.environ["HEMOPI_REQUIRE_PIN"] = "0"
+            if prev_pin_env is None:
+                os.environ.pop("HEMOPI_REQUIRE_PIN", None)
+            else:
+                os.environ["HEMOPI_REQUIRE_PIN"] = prev_pin_env
 
     @patch("subprocess.run")
     def test_hotspot_active_detection(self, mock_run):

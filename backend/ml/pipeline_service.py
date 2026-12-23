@@ -65,8 +65,8 @@ class ResearchPipelineService:
         evaluated_samples: list[Any],
         device_id: str = "HemoPi-001",
         provenance: str = "physical_sensor",
-        integration_time_ms: float = 200.0,
-        gain: int = 128,
+        integration_time_ms: float | None = None,
+        gain: int | float | None = None,
     ) -> dict[str, Any]:
         """Persist complete raw AS7341 and MAX30102 arrays before any preprocessing."""
         as_records: list[dict[str, Any]] = []
@@ -311,9 +311,21 @@ class ResearchPipelineService:
                 rejected_total += len(_read_json_strict(rp))
 
         pairings = self.list_pairings()
+        lab_by_id = {r.get("record_id"): r for r in lab_records}
         paired_records_for_audit: list[dict[str, Any]] = []
+        invalidated_by_lab_change = 0
         for pair in pairings:
             if pair.get("status") != "paired_verified":
+                continue
+            lid = pair.get("lab_record_id")
+            live_lab = lab_by_id.get(lid) if lid else None
+            # Dynamic re-check: corrected, rejected, or version-drifted labs are excluded!
+            if (
+                live_lab is None
+                or live_lab.get("state") != "verified"
+                or int(live_lab.get("lab_version", 1)) != int(pair.get("lab_version", 1))
+            ):
+                invalidated_by_lab_change += 1
                 continue
             sid = pair.get("research_session_id")
             meta = self.get_session_meta(sid) if sid else None
@@ -328,8 +340,8 @@ class ResearchPipelineService:
                     "lab_verified": True,
                     "pairing_status": "paired_verified",
                     "features": feat_data["windows"][0].get("features", {}),
-                    "actual_hgb": pair.get("actual_hgb"),
-                    "actual_rbc": pair.get("actual_rbc"),
+                    "actual_hgb": live_lab.get("actual_hgb"),
+                    "actual_rbc": live_lab.get("actual_rbc"),
                 }
             )
 
@@ -342,6 +354,7 @@ class ResearchPipelineService:
         audit["laboratory_records_verified"] = sum(1 for r in lab_records if r.get("state") == "verified")
         audit["pairings_pending_review"] = sum(1 for p in pairings if p.get("status") == "pending_review")
         audit["pairings_rejected"] = sum(1 for p in pairings if p.get("status") == "rejected")
+        audit["pairings_invalidated_by_lab_change"] = invalidated_by_lab_change
         audit["training_eligible"] = eligible
         audit["blocking_reason"] = None if eligible else (
             "NO_PAIRED_PHYSICAL_SENSOR_AND_VERIFIED_LAB_RECORDS"

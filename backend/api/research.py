@@ -6,9 +6,10 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from backend.api.auth import get_current_staff
 from backend.config import DATA_DIR
 from backend.ml import RESEARCH_DISCLAIMER
 from backend.ml.inference import InferenceService
@@ -16,7 +17,7 @@ from backend.ml.laboratory import LaboratoryService
 from backend.ml.pairing import pair_session_with_lab
 from backend.ml.pipeline_service import ResearchPipelineService
 from backend.ml.training import ModelRegistry
-from backend.services.network_manager import NetworkManagerService
+from backend.services.auth_service import AuthenticatedStaff, StaffRole
 
 router = APIRouter(prefix="/api/research", tags=["Research ML"])
 
@@ -27,23 +28,20 @@ _REGISTRY = ModelRegistry(RESEARCH_DIR / "models" / "registry.json")
 _INFERENCE = InferenceService(_REGISTRY, RESEARCH_DIR / "predictions" / "history.json")
 
 
-def require_authenticated_staff(
-    request: Request,
-    x_hemopi_pin: Optional[str] = Header(default=None, alias="X-HemoPi-PIN"),
-    x_staff_id: Optional[str] = Header(default=None, alias="X-Staff-Id"),
-) -> str:
-    """Authenticate lab write/verify/correct/pair actions via device PIN + staff ID header.
+def _require_role(staff: AuthenticatedStaff, allowed: set[StaffRole]) -> AuthenticatedStaff:
+    if staff.role not in allowed:
+        raise HTTPException(status_code=403, detail="INSUFFICIENT_ROLE")
+    return staff
 
-    Uses existing constant-time PIN verification with rate limiting (fails closed).
-    Note: Per-user RBAC & TLS/HTTPS remain mandatory Phase 4 prerequisites before
-    collecting real patient data over hospital/clinic Wi-Fi.
-    """
-    client_ip = request.client.host if request.client else "unknown"
-    if not x_hemopi_pin or not NetworkManagerService.verify_pin(x_hemopi_pin, client_ip=client_ip):
-        raise HTTPException(status_code=401, detail="AUTHENTICATION_REQUIRED")
-    if not x_staff_id or not x_staff_id.strip():
-        raise HTTPException(status_code=403, detail="STAFF_ID_HEADER_REQUIRED")
-    return x_staff_id.strip()
+
+def require_research_staff(staff: AuthenticatedStaff = Depends(get_current_staff)) -> AuthenticatedStaff:
+    """Any authenticated admin, research_staff, or lab_verifier."""
+    return _require_role(staff, {StaffRole.ADMIN, StaffRole.RESEARCH_STAFF, StaffRole.LAB_VERIFIER})
+
+
+def require_lab_verifier(staff: AuthenticatedStaff = Depends(get_current_staff)) -> AuthenticatedStaff:
+    """Only independently authorized lab_verifier or admin may verify or correct lab records."""
+    return _require_role(staff, {StaffRole.ADMIN, StaffRole.LAB_VERIFIER})
 
 
 class LabResultCreateRequest(BaseModel):
@@ -123,7 +121,7 @@ def get_session_prediction(session_id: str):
 def submit_laboratory_result(
     session_id: str,
     req: LabResultCreateRequest,
-    staff_id: str = Depends(require_authenticated_staff),
+    staff: AuthenticatedStaff = Depends(require_research_staff),
 ):
     rec, errors = _LAB_SERVICE.create_record(
         research_session_id=session_id,
@@ -136,7 +134,7 @@ def submit_laboratory_result(
         mch_unit=req.mch_unit,
         collected_at=req.collected_at,
         lab_source=req.lab_source,
-        recorded_by=staff_id,  # Trusted header identity, never client body self-attribution
+        recorded_by=staff.staff_id,  # Server-derived from verified bearer token
         reference_id=req.reference_id,
         notes=req.notes,
     )
@@ -153,9 +151,15 @@ def list_session_laboratory_results(session_id: str):
 @router.post("/laboratory-results/{record_id}/verify")
 def verify_laboratory_result(
     record_id: str,
-    staff_id: str = Depends(require_authenticated_staff),
+    staff: AuthenticatedStaff = Depends(require_lab_verifier),
 ):
-    rec = _LAB_SERVICE.verify_record(record_id, verified_by=staff_id)
+    existing = next((r for r in _LAB_SERVICE.list_records() if r.get("record_id") == record_id), None)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Laboratory record not found")
+    # Enforce independent verification (no self-verification by submitter unless admin)
+    if existing.get("recorded_by") == staff.staff_id and staff.role != StaffRole.ADMIN:
+        raise HTTPException(status_code=403, detail="SELF_VERIFICATION_FORBIDDEN")
+    rec = _LAB_SERVICE.verify_record(record_id, verified_by=staff.staff_id)
     if rec is None:
         raise HTTPException(status_code=404, detail="Laboratory record not found")
     return rec
@@ -165,13 +169,13 @@ def verify_laboratory_result(
 def correct_laboratory_result(
     record_id: str,
     req: LabCorrectRequest,
-    staff_id: str = Depends(require_authenticated_staff),
+    staff: AuthenticatedStaff = Depends(require_lab_verifier),
 ):
     if not req.reason or not req.reason.strip():
         raise HTTPException(status_code=400, detail="CORRECTION_REASON_REQUIRED")
     rec = _LAB_SERVICE.correct_record(
         record_id,
-        corrected_by=staff_id,
+        corrected_by=staff.staff_id,
         reason=req.reason.strip(),
         actual_hgb=req.actual_hgb,
         actual_rbc=req.actual_rbc,
@@ -186,7 +190,7 @@ def correct_laboratory_result(
 def pair_session_laboratory(
     session_id: str,
     req: PairLabRequest,
-    staff_id: str = Depends(require_authenticated_staff),
+    staff: AuthenticatedStaff = Depends(require_research_staff),
 ):
     session_meta = _PIPELINE.get_session_meta(session_id)
     if session_meta is None:
@@ -215,7 +219,7 @@ def pair_session_laboratory(
         lab_record=lab_rec,
         max_interval_hours=max_interval,
     )
-    pairing["paired_by"] = staff_id
+    pairing["paired_by"] = staff.staff_id
     saved, err = _PIPELINE.save_pairing(pairing)
     if err:
         raise HTTPException(status_code=409, detail={"error": err, "existing": saved})
