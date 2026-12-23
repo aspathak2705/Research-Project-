@@ -47,12 +47,17 @@ class MAX30102Validator:
         ir: Any,
         finger_detected: bool,
         overflow_counter: int = 0,
+        fresh: bool = True,
         history: Sequence[tuple[Any, Any]] | None = None,
     ) -> MAX30102ValidationResult:
         reasons: list[str] = []
         warnings: list[str] = []
         red_valid = True
         ir_valid = True
+
+        # Check 0: Stale / timeout sample rejection
+        if not fresh:
+            reasons.append(MAX30102_STALE_DATA)
 
         # Check 7: FIFO Overflow
         if overflow_counter > 0:

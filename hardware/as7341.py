@@ -5,6 +5,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from config.constants import AS7341_SATURATION_LIMIT
 from hardware.i2c_bus import I2CSharedBus
 from utils.exceptions import HardwareError
 
@@ -102,6 +103,10 @@ class AS7341Sensor:
         if self._smbus is None:
             raise HardwareError("AS7341 requires shared bus (busio or smbus2).")
 
+        chip_id = self._read_u8(self.ID)
+        if isinstance(chip_id, int) and (chip_id & 0xFC) != 0x24:
+            raise HardwareError(f"AS7341 chip ID mismatch: read 0x{chip_id:02X}, expected mask 0x24.")
+
         self._write_u8(self.ENABLE, 0x01)
         time.sleep(0.01)
         self._write_u8(self.ENABLE, 0x03)
@@ -177,6 +182,12 @@ class AS7341Sensor:
                 # Adafruit driver all_channels property returns (F1, F2, F3, F4, F5, F6, F7, F8)
                 # which maps to (415, 445, 480, 515, 555, 590, 630, 680)
                 raw_channels = self._driver.all_channels
+                if len(raw_channels) != 8:
+                    self._last_avalid = False
+                    self._last_smux_complete = False
+                    raise HardwareError(f"Adafruit AS7341 returned {len(raw_channels)} channels, expected 8.")
+                self._last_avalid = True
+                self._last_smux_complete = True
                 return {
                     "415": int(raw_channels[0]),
                     "445": int(raw_channels[1]),
@@ -187,7 +198,11 @@ class AS7341Sensor:
                     "630": int(raw_channels[6]),
                     "680": int(raw_channels[7]),
                 }
+            except HardwareError:
+                raise
             except Exception as exc:
+                self._last_avalid = False
+                self._last_smux_complete = False
                 raise HardwareError(f"Adafruit AS7341 read failure: {exc}") from exc
 
         if self._smbus is not None:
@@ -208,8 +223,8 @@ class AS7341Sensor:
 
     def read_sample(self) -> AS7341Reading:
         channels = self.read_channels()
-        # 16-bit ADC saturation check
-        saturated = any(value >= 0xFFF0 for value in channels.values())
+        # Align saturation threshold with AS7341Validator (AS7341_SATURATION_LIMIT)
+        saturated = any(value >= AS7341_SATURATION_LIMIT for value in channels.values())
         return AS7341Reading(
             channels=channels,
             saturated=saturated,

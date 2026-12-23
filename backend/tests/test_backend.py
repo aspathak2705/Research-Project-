@@ -37,7 +37,7 @@ class TestBackendEndpoints(unittest.TestCase):
         self.assertEqual(data["device_id"], "HemoPi-001")
         self.assertEqual(data["device_name"], "HemoPi Portable Analyzer")
         self.assertTrue(data["max30102"]["present"])
-        self.assertTrue(data["max30102"]["research_ready"])
+        self.assertFalse(data["max30102"]["research_ready"])
         self.assertTrue(data["as7341"]["present"])
         self.assertFalse(data["as7341"]["research_ready"])
 

@@ -50,9 +50,20 @@ class DeviceController:
         self.drive_sync = drive_sync
         self.state = DeviceState.BOOT
 
-    def run_session(self, patient_name: str, sample_count: int) -> AcquisitionResult:
+    def run_session(
+        self,
+        patient_name: str,
+        sample_count: int,
+        allow_simulated: bool = False,
+    ) -> AcquisitionResult:
         if sample_count <= 0 or sample_count > 10000:
             raise ValueError(f"Invalid sample_count: {sample_count}. Must be between 1 and 10000.")
+
+        is_sim = bool(getattr(self.sensor_manager, "is_simulated", False))
+        if is_sim and not allow_simulated:
+            raise HardwareError(
+                "SIMULATION_BLOCKED_IN_RESEARCH_MODE: Simulated sensor data cannot enter research acquisition records."
+            )
 
         self._transition(DeviceState.SELF_TEST)
         status, msg = self.sensor_manager.self_test()
@@ -84,6 +95,7 @@ class DeviceController:
                     ir=sample.max_ir,
                     finger_detected=sample.finger_detected,
                     overflow_counter=sample.max30102_overflow_count,
+                    fresh=sample.max30102_fresh,
                     history=max_history,
                 )
 
@@ -125,12 +137,14 @@ class DeviceController:
             )
 
             valid_csv_file: Path | None = None
-            if session_result.passed:
+            if session_result.passed and not is_sim:
                 valid_samples = [item.sample for item in session_result.evaluated_samples if item.valid]
                 valid_csv_file = self.csv_storage.write_session(normalized_name, session_path, valid_samples)
                 if self.drive_sync:
                     self._transition(DeviceState.UPLOAD)
                     self.drive_sync.enqueue(normalized_name, valid_csv_file)
+            elif session_result.passed and is_sim:
+                LOGGER.info("Simulated session passed quality checks; skipping research CSV and Drive upload queue.")
             else:
                 LOGGER.warning(
                     "Session quality validation failed for patient %s. Reasons: %s",

@@ -25,6 +25,18 @@ from config.constants import (
 )
 
 EXPECTED_CHANNELS = ("415", "445", "480", "515", "555", "590", "630", "680")
+_CHANNEL_ALIASES = {f"AS7341_{ch}nm": ch for ch in EXPECTED_CHANNELS}
+
+
+def _normalize_channel_keys(channels: dict[str, Any]) -> dict[str, Any]:
+    """Accept both driver keys ('415') and UnifiedSample keys ('AS7341_415nm')."""
+    normalized: dict[str, Any] = {}
+    for k, v in channels.items():
+        if k in _CHANNEL_ALIASES:
+            normalized[_CHANNEL_ALIASES[k]] = v
+        else:
+            normalized[k] = v
+    return normalized
 
 
 @dataclass(frozen=True)
@@ -89,6 +101,10 @@ class AS7341Validator:
                 channel_results={},
                 saturated_channels=[],
             )
+
+        channels = _normalize_channel_keys(channels)
+        if history:
+            history = [_normalize_channel_keys(h) if isinstance(h, dict) else h for h in history]
 
         # Check 1: Channel set completeness and validity
         for ch in EXPECTED_CHANNELS:

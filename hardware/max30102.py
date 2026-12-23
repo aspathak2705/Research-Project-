@@ -60,13 +60,17 @@ class MAX30102Sensor:
         )
         self._total_overflows = 0
 
-    def initialize(self) -> None:
+    def initialize(self, verify_part_id: bool = True) -> None:
         if self._smbus is None:
             raise HardwareError("MAX30102 requires shared smbus2 object.")
 
         part_id = self._read_u8(self.REG_PART_ID)
+        if verify_part_id and part_id != 0x15:
+            raise HardwareError(
+                f"MAX30102 Part ID mismatch: read 0x{part_id:02X}, expected 0x15."
+            )
         if part_id != 0x15:
-            LOGGER.warning("MAX30102 Part ID read 0x%02X (expected 0x15). Proceeding with register setup.", part_id)
+            LOGGER.warning("MAX30102 Part ID read 0x%02X (expected 0x15). Proceeding (verify_part_id=False).", part_id)
 
         # 1. Reset device
         self._write_u8(self.REG_MODE_CONFIG, 0x40)

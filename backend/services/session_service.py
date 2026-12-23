@@ -27,29 +27,32 @@ LOGGER = logging.getLogger(__name__)
 
 class SessionBackendService:
     _lock = threading.Lock()
+    _storage_lock = threading.Lock()
     _is_acquiring = False
 
     @staticmethod
     def _load_sessions() -> list:
-        if not os.path.exists(SESSIONS_FILE):
-            return []
-        try:
-            with open(SESSIONS_FILE, "r") as f:
-                return json.load(f)
-        except Exception:
-            return []
+        with SessionBackendService._storage_lock:
+            if not os.path.exists(SESSIONS_FILE):
+                return []
+            try:
+                with open(SESSIONS_FILE, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                return []
 
     @staticmethod
     def _save_sessions(sessions: list) -> bool:
-        try:
-            temp_file = f"{SESSIONS_FILE}.tmp"
-            with open(temp_file, "w") as f:
-                json.dump(sessions, f, indent=2)
-            os.replace(temp_file, SESSIONS_FILE)
-            return True
-        except Exception as exc:
-            LOGGER.error("Failed to save sessions.json: %s", exc)
-            return False
+        with SessionBackendService._storage_lock:
+            try:
+                temp_file = f"{SESSIONS_FILE}.tmp"
+                with open(temp_file, "w", encoding="utf-8") as f:
+                    json.dump(sessions, f, indent=2)
+                os.replace(temp_file, SESSIONS_FILE)
+                return True
+            except Exception as exc:
+                LOGGER.error("Failed to save sessions.json: %s", exc)
+                return False
 
     @staticmethod
     def get_all_sessions() -> list:
@@ -74,6 +77,7 @@ class SessionBackendService:
         sensor_manager = SensorManager(
             max30102=MAX30102Sensor(shared_bus=shared_bus),
             as7341=AS7341Sensor(shared_bus=shared_bus),
+            i2c_bus=bus,
         )
         as7341_validator = AS7341Validator()
         max30102_validator = MAX30102Validator()
@@ -178,6 +182,11 @@ class SessionBackendService:
                 }
 
             is_successful = res.passed or (demo_mode and latest_readings is not None)
+            quality_status = (
+                "DEMO_RAW"
+                if demo_mode
+                else ("RESEARCH_PASSED" if res.passed else "RESEARCH_REJECTED")
+            )
             session_record = {
                 "session_id": session_id,
                 "patient_id": normalized_patient,
@@ -187,6 +196,7 @@ class SessionBackendService:
                 "valid_count": res.valid_samples,
                 "rejected_count": res.rejected_samples,
                 "is_demo": demo_mode,
+                "quality_status": quality_status,
                 "readings": latest_readings,
                 "message": "Physical sensor demonstration measurement completed." if demo_mode else ("Physical sensor measurement completed successfully." if res.passed else "; ".join(res.reasons)),
                 "local_csv": str(session_file) if session_file else None,

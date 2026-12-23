@@ -23,10 +23,10 @@ class HttpDiagnosticsService implements DiagnosticsService {
       if (res != null) {
         final summary = DiagnosticsSummary(
           lastRunTimestamp: DateTime.parse(res['last_run_timestamp']),
-          i2cBusOk: res['i2c_bus_ok'] ?? true,
-          max30102Ok: res['max30102_ok'] ?? true,
-          as7341Ok: res['as7341_ok'] ?? true,
-          storageOk: res['storage_ok'] ?? true,
+          i2cBusOk: res['i2c_bus_ok'] == true,
+          max30102Ok: res['max30102_ok'] == true,
+          as7341Ok: res['as7341_ok'] == true,
+          storageOk: res['storage_ok'] == true,
           rejectedMeasurementsCount: res['rejected_measurements_count'] ?? 0,
           recentError: res['recent_error'] ?? 'None',
         );
@@ -34,14 +34,16 @@ class HttpDiagnosticsService implements DiagnosticsService {
         return summary;
       }
     } catch (_) {}
-    return DiagnosticsSummary(
+    final offline = DiagnosticsSummary(
       lastRunTimestamp: DateTime.now(),
-      i2cBusOk: true,
-      max30102Ok: true,
-      as7341Ok: true,
-      storageOk: true,
+      i2cBusOk: false,
+      max30102Ok: false,
+      as7341Ok: false,
+      storageOk: false,
       rejectedMeasurementsCount: 0,
       recentError: 'Could not fetch backend diagnostics',
     );
+    _diagnostics.value = [offline];
+    return offline;
   }
 }

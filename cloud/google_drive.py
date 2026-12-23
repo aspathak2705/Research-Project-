@@ -57,13 +57,13 @@ class GoogleDriveSync:
         return synced
 
     def _upload_file(self, local_file: Path, patient_name: str) -> None:
-        # Placeholder sync target. Replace with Google Drive API upload flow.
+        # Placeholder local mirror only; Google Drive API upload is NOT implemented.
         mirror_root = ensure_directory(self.queue_root.parent / "drive_mirror" / self.drive_root_name / patient_name)
         shutil.copy2(local_file, mirror_root / local_file.name)
-        LOGGER.info("Mirrored %s for patient %s.", local_file.name, patient_name)
+        LOGGER.warning("Google Drive API upload not configured; mirrored %s locally only for patient %s.", local_file.name, patient_name)
 
     def _mark_uploaded(self, job_file: Path, payload: dict[str, str | None]) -> None:
-        payload["status"] = "uploaded"
+        payload["status"] = "mirrored_local"
         payload["uploaded_at"] = utc_now_iso()
         job_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 

@@ -87,47 +87,33 @@ class _MeasurementProgressScreenState extends State<MeasurementProgressScreen> {
         demoMode: widget.demoMode,
       );
 
-      _timer = Timer.periodic(const Duration(milliseconds: 500), (timer) async {
-        final currentProgress = _progress + 0.1;
-        if (currentProgress >= 1.0) {
-          timer.cancel();
-          try {
-            final finishedSession = await widget.measurementService.stopSession(session.sessionId);
-            if (widget.sessionService != null) {
-              await widget.sessionService!.saveSession(finishedSession);
-            }
-            if (widget.reportService != null && widget.patient != null) {
-              await widget.reportService!.generateReportForSession(
-                session: finishedSession,
-                patient: widget.patient!,
-              );
-            }
-            if (mounted) {
-              setState(() {
-                _isAcquiring = false;
-                _progress = 1.0;
-                _statusMessage = 'Measurement completed successfully.';
-                _completedSession = finishedSession;
-              });
-            }
-          } catch (e) {
-            if (mounted) {
-              setState(() {
-                _isAcquiring = false;
-                _error = 'Measurement could not be finalized: ${e.toString()}';
-                _statusMessage = 'Acquisition unavailable.';
-              });
-            }
-          }
-        } else {
-          if (mounted) {
-            setState(() {
-              _progress = currentProgress;
-              _statusMessage = 'Recording physical sensor signals (${(currentProgress * 100).toInt()}%)...';
-            });
-          }
-        }
-      });
+      if (mounted) {
+        setState(() {
+          _progress = 0.75;
+          _statusMessage = 'Finalizing and saving session record…';
+        });
+      }
+
+      final finishedSession = await widget.measurementService.stopSession(session.sessionId);
+      if (widget.sessionService != null) {
+        await widget.sessionService!.saveSession(finishedSession);
+      }
+      if (widget.reportService != null && widget.patient != null && !finishedSession.isDemo) {
+        await widget.reportService!.generateReportForSession(
+          session: finishedSession,
+          patient: widget.patient!,
+        );
+      }
+      if (mounted) {
+        setState(() {
+          _isAcquiring = false;
+          _progress = 1.0;
+          _statusMessage = finishedSession.isDemo
+              ? 'Demonstration raw capture completed.'
+              : 'Measurement completed successfully.';
+          _completedSession = finishedSession;
+        });
+      }
     } catch (e) {
       if (mounted) {
         String friendlyError = 'Measurement acquisition could not be completed. Please ensure finger is firmly placed on sensor.';
@@ -136,6 +122,10 @@ class _MeasurementProgressScreenState extends State<MeasurementProgressScreen> {
           friendlyError = 'HemoPi did not respond in time. Please verify that the instrument is switched on.';
         } else if (errStr.contains('socket') || errStr.contains('unreachable')) {
           friendlyError = 'Cannot reach HemoPi. Check that this phone and HemoPi are connected to the same Wi-Fi network.';
+        } else if (errStr.contains('423') || errStr.contains('acquisition_busy')) {
+          friendlyError = 'Another measurement is currently running on HemoPi. Please wait and try again.';
+        } else if (errStr.contains('503') || errStr.contains('sensors_not_detected') || errStr.contains('hardware_error')) {
+          friendlyError = 'HemoPi sensors are unavailable or returned a hardware error.';
         }
 
         setState(() {

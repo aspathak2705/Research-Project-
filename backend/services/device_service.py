@@ -33,22 +33,39 @@ class DeviceBackendService:
         i2c_available = len(live_addresses) > 0
 
         # MAX30102 on Bus 1 @ 0x57
-        # Strict detection: if I2C bus is unavailable or sensor address absent, detected is False
+        # Strict state separation: I2C detection alone NEVER proves initialization,
+        # health, physical validation, or research readiness.
+        import os
+        from backend.config import DATA_DIR
+
         max_detected = bool(i2c_available and ('0x57' in live_addresses))
-        max_msg = (
-            'MAX30102 PPG sensor detected at 0x57. Hardware initialized and PPG validated.'
-            if max_detected
-            else 'MAX30102 not responding at 0x57 on I2C bus 1.'
-        )
+        max_approval_file = os.path.join(DATA_DIR, 'max30102_validation_approved.txt')
+        max_file_approved = False
+        if os.path.exists(max_approval_file):
+            try:
+                with open(max_approval_file, 'r', encoding='utf-8') as mf:
+                    max_file_approved = (mf.read().strip() == 'APPROVED')
+            except Exception as exc:
+                LOGGER.warning('Could not read MAX30102 approval file: %s', exc)
+                max_file_approved = False
+        max_env_approved = os.getenv('HEMOPI_MAX30102_VALIDATION_APPROVED', '0').strip().lower() in ('1', 'true', 'yes')
+        max_validated = bool(max_detected and (max_file_approved or max_env_approved))
+        if max_detected:
+            if max_validated:
+                max_msg = 'MAX30102 detected at 0x57. Physical validation sign-off present.'
+            else:
+                max_msg = 'MAX30102 detected at 0x57. Research validation sign-off pending.'
+        else:
+            max_msg = 'MAX30102 not responding at 0x57 on I2C bus 1.'
 
         max30102_info = {
             'address': '0x57',
             'present': max_detected,
             'detected': max_detected,
-            'initialized': max_detected,
-            'healthy': max_detected,
-            'physically_validated': max_detected,
-            'research_ready': max_detected,
+            'initialized': False,
+            'healthy': False,
+            'physically_validated': max_validated,
+            'research_ready': max_validated,
             'message': max_msg,
         }
 
@@ -57,8 +74,6 @@ class DeviceBackendService:
 
         # Validation status separation:
         # Requires exact content 'APPROVED' in approval file, or explicit environment variable
-        from backend.config import DATA_DIR
-        import os
         approval_file = os.path.join(DATA_DIR, 'as7341_validation_approved.txt')
         file_approved = False
         if os.path.exists(approval_file):
@@ -74,7 +89,7 @@ class DeviceBackendService:
 
         if as_detected:
             if is_validated:
-                as_msg = 'AS7341 spectral sensor operational at 0x39. Physical validation verified.'
+                as_msg = 'AS7341 detected at 0x39. Physical validation sign-off present.'
             else:
                 as_msg = 'AS7341 detected at 0x39. Research acquisition gated pending physical validation sign-off.'
         else:
@@ -84,8 +99,8 @@ class DeviceBackendService:
             'address': '0x39',
             'present': as_detected,
             'detected': as_detected,
-            'initialized': as_detected,
-            'healthy': as_detected,
+            'initialized': False,
+            'healthy': False,
             'physically_validated': is_validated,
             'research_ready': is_validated,
             'message': as_msg,
@@ -123,6 +138,14 @@ class DeviceBackendService:
             "hostname": NetworkManagerService.get_hostname(),
             "network": NetworkManagerService.get_connection_state(),
             "acquisition_ready": both_ready,
-            "reason": "READY" if both_ready else "AS7341_PHYSICAL_VALIDATION_PENDING",
+            "reason": (
+                "READY"
+                if both_ready
+                else (
+                    "AS7341_PHYSICAL_VALIDATION_PENDING"
+                    if not as_ready
+                    else "MAX30102_PHYSICAL_VALIDATION_PENDING"
+                )
+            ),
             "sensors": sensors,
         }

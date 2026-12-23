@@ -33,22 +33,26 @@ class AndroidLocalSessionService implements SessionService {
             try {
               final statusStr = (item['status'] ?? '').toString().toUpperCase();
               final isCompleted = statusStr == 'COMPLETED';
+              final isDemo = item['is_demo'] == true;
+              final qualityStatus = item['quality_status']?.toString();
+              final validationStatus = qualityStatus ??
+                  (isDemo ? 'DEMO_RAW' : (isCompleted ? 'RESEARCH_PASSED' : 'RESEARCH_REJECTED'));
               final session = MeasurementSession(
                 sessionId: item['session_id'],
                 patientId: item['patient_id'],
                 createdAt: DateTime.parse(item['timestamp']),
                 completedAt: isCompleted ? DateTime.parse(item['timestamp']) : null,
                 status: isCompleted ? SessionStatus.completed : SessionStatus.failed,
-                sensorReadinessState: item['is_demo'] == true ? 'DEMO_ACQUISITION' : 'OPERATIONAL',
+                sensorReadinessState: isDemo ? 'DEMO_ACQUISITION' : 'OPERATIONAL',
                 attemptedSamples: item['sample_count'] ?? 0,
                 validSamples: item['valid_count'] ?? 0,
                 rejectedSamples: item['rejected_count'] ?? 0,
-                validationStatus: isCompleted ? 'PASSED' : 'REJECTED',
-                reportAvailable: isCompleted,
+                validationStatus: validationStatus,
+                reportAvailable: isCompleted && !isDemo,
                 localValidCsvFile: item['local_csv'],
                 localSummaryFile: item['diagnostic_file'],
                 errorMessage: item['message'],
-                isDemo: item['is_demo'] == true,
+                isDemo: isDemo,
                 readings: item['readings'] is Map<String, dynamic> ? item['readings'] : null,
               );
               await dbService.insertSession(session);
@@ -76,22 +80,26 @@ class AndroidLocalSessionService implements SessionService {
         if (item != null) {
           final statusStr = (item['status'] ?? '').toString().toUpperCase();
           final isCompleted = statusStr == 'COMPLETED';
+          final isDemo = item['is_demo'] == true;
+          final qualityStatus = item['quality_status']?.toString();
+          final validationStatus = qualityStatus ??
+              (isDemo ? 'DEMO_RAW' : (isCompleted ? 'RESEARCH_PASSED' : 'RESEARCH_REJECTED'));
           final session = MeasurementSession(
             sessionId: item['session_id'],
             patientId: item['patient_id'],
             createdAt: DateTime.parse(item['timestamp']),
             completedAt: isCompleted ? DateTime.parse(item['timestamp']) : null,
             status: isCompleted ? SessionStatus.completed : SessionStatus.failed,
-            sensorReadinessState: item['is_demo'] == true ? 'DEMO_ACQUISITION' : 'OPERATIONAL',
+            sensorReadinessState: isDemo ? 'DEMO_ACQUISITION' : 'OPERATIONAL',
             attemptedSamples: item['sample_count'] ?? 0,
             validSamples: item['valid_count'] ?? 0,
             rejectedSamples: item['rejected_count'] ?? 0,
-            validationStatus: isCompleted ? 'PASSED' : 'REJECTED',
-            reportAvailable: isCompleted,
+            validationStatus: validationStatus,
+            reportAvailable: isCompleted && !isDemo,
             localValidCsvFile: item['local_csv'],
             localSummaryFile: item['diagnostic_file'],
             errorMessage: item['message'],
-            isDemo: item['is_demo'] == true,
+            isDemo: isDemo,
             readings: item['readings'] is Map<String, dynamic> ? item['readings'] : null,
           );
           await dbService.insertSession(session);

@@ -63,9 +63,23 @@ class UnifiedSample:
 
 
 class SensorManager:
-    def __init__(self, max30102: MAX30102Sensor, as7341: AS7341Sensor) -> None:
+    def __init__(
+        self,
+        max30102: MAX30102Sensor,
+        as7341: AS7341Sensor,
+        i2c_bus: object | None = None,
+    ) -> None:
         self.max30102 = max30102
         self.as7341 = as7341
+        self.i2c_bus = i2c_bus
+
+    @property
+    def is_simulated(self) -> bool:
+        return bool(
+            getattr(self.max30102, "is_simulated", False)
+            or getattr(self.as7341, "is_simulated", False)
+            or getattr(self.i2c_bus, "is_simulated", False)
+        )
 
     def self_test(self) -> tuple[SelfTestStatus, str]:
         try:
@@ -85,8 +99,12 @@ class SensorManager:
             test_as = self.as7341.read_sample()
             if test_max.get("red") is None or test_max.get("ir") is None:
                 return SelfTestStatus.INVALID_MEASUREMENT, "MAX30102 sample returned None"
+            if test_max.get("fresh") == 0:
+                return SelfTestStatus.INVALID_MEASUREMENT, "MAX30102 self-test sample is stale"
             if len(test_as.channels) != 8:
                 return SelfTestStatus.INVALID_MEASUREMENT, "AS7341 channel count incomplete"
+            if test_as.saturated:
+                return SelfTestStatus.INVALID_MEASUREMENT, "AS7341 self-test sample is saturated"
         except Exception as exc:
             LOGGER.error("Sensor self-test measurement read failed: %s", exc)
             return SelfTestStatus.MEASUREMENT_FAILED, f"Measurement test read failed: {exc}"
@@ -104,8 +122,10 @@ class SensorManager:
         return False
 
     def collect(self, patient: str) -> UnifiedSample:
-        max_reading = self.max30102.read_sample_reading()
+        # Read slower AS7341 spectral integration first, then pull freshest MAX30102 PPG frame
+        # to minimize temporal skew and drain FIFO accumulated during integration.
         as_sample = self.as7341.read_sample()
+        max_reading = self.max30102.read_sample_reading()
         channels = as_sample.channels
 
         return UnifiedSample(
@@ -130,5 +150,16 @@ class SensorManager:
         )
 
     def close(self) -> None:
-        self.max30102.close()
-        self.as7341.close()
+        try:
+            self.max30102.close()
+        except Exception as exc:
+            LOGGER.warning("Failed to close MAX30102: %s", exc)
+        try:
+            self.as7341.close()
+        except Exception as exc:
+            LOGGER.warning("Failed to close AS7341: %s", exc)
+        if self.i2c_bus is not None and hasattr(self.i2c_bus, "close"):
+            try:
+                self.i2c_bus.close()
+            except Exception as exc:
+                LOGGER.warning("Failed to close I2C bus: %s", exc)

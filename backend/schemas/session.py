@@ -14,6 +14,7 @@ class SessionResponse(BaseModel):
     valid_count: int
     rejected_count: int
     is_demo: bool = False
+    quality_status: Optional[str] = None
     readings: Optional[Dict[str, Any]] = None
     message: Optional[str] = None
     local_csv: Optional[str] = None
