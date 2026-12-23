@@ -6,6 +6,7 @@ from backend.schemas.network import (
     WifiConnectResponse,
     NetworkStatusResponse,
     NetworkDiagnosticsResponse,
+    SetupApStatusResponse,
     WifiDisconnectResponse,
 )
 
@@ -19,6 +20,10 @@ def network_status():
 def network_diagnostics():
     return NetworkManagerService.get_network_diagnostics()
 
+@router.get("/ap/status", response_model=SetupApStatusResponse)
+def setup_ap_status():
+    return NetworkManagerService.get_setup_ap_status()
+
 @router.get("/wifi", response_model=WifiScanResponse)
 def scan_wifi():
     return NetworkManagerService.list_wifi_networks()
@@ -26,7 +31,13 @@ def scan_wifi():
 @router.post("/wifi/connect", response_model=WifiConnectResponse)
 def connect_wifi(req: WifiConnectRequest, request: Request):
     client_ip = request.client.host if request.client else "unknown"
-    return NetworkManagerService.connect_wifi(req.ssid, req.password, pin=req.pin, client_ip=client_ip)
+    return NetworkManagerService.connect_wifi(
+        req.ssid,
+        req.password,
+        pin=req.pin,
+        client_ip=client_ip,
+        hidden=req.hidden,
+    )
 
 @router.post("/wifi/disconnect", response_model=WifiDisconnectResponse)
 def disconnect_wifi():

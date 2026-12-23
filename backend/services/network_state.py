@@ -45,6 +45,8 @@ class InterfaceSnapshot:
     wifi_gateway: Optional[str] = None
     ap_active: bool = False
     ap_ip: Optional[str] = None
+    # Informational only: internet is NEVER required for local HemoPi operation.
+    internet_available: Optional[bool] = None
 
 
 def _is_valid_ipv4(ip: Optional[str]) -> bool:
@@ -62,16 +64,16 @@ class NetworkAdapter(ABC):
         """Return current network interface snapshot without leaking credentials."""
 
     @abstractmethod
-    def connect_wifi(self, ssid: str, password: str) -> tuple[bool, Optional[str]]:
-        """Attempt hospital Wi-Fi connection. Returns (success, error_code)."""
+    def connect_wifi(self, ssid: str, password: str, hidden: bool = False) -> tuple[bool, Optional[str]]:
+        """Attempt Wi-Fi connection (home, hospital, office, hotspot, etc.). Returns (success, error_code)."""
 
     @abstractmethod
     def start_ap(self) -> tuple[bool, Optional[str]]:
-        """Activate WPA2-PSK protected fallback AP. Returns (success, error_code)."""
+        """Activate WPA2-PSK protected setup/recovery AP. Returns (success, error_code)."""
 
     @abstractmethod
     def stop_ap(self) -> bool:
-        """Deactivate fallback AP so station/Ethernet can take over."""
+        """Deactivate setup/recovery AP so Ethernet/Wi-Fi can take over."""
 
 
 class NmcliNetworkAdapter(NetworkAdapter):
@@ -157,18 +159,25 @@ class NmcliNetworkAdapter(NetworkAdapter):
             ap_ip=ap_ip,
         )
 
-    def connect_wifi(self, ssid: str, password: str) -> tuple[bool, Optional[str]]:
+    def connect_wifi(self, ssid: str, password: str, hidden: bool = False) -> tuple[bool, Optional[str]]:
         safe_ssid = ssid.strip()
         if not safe_ssid:
             return False, "INVALID_SSID"
-        res = self._run(
-            ["nmcli", "device", "wifi", "connect", safe_ssid, "password", password],
-            timeout=18,
-        )
+        cmd = ["nmcli", "device", "wifi", "connect", safe_ssid, "password", password]
+        if hidden:
+            cmd.extend(["hidden", "yes"])
+        res = self._run(cmd, timeout=18)
         if res is None:
             return False, "NMCLI_UNAVAILABLE"
         if res.returncode == 0:
             return True, None
+        err_text = (res.stderr or res.stdout or "").lower()
+        if any(w in err_text for w in ("secrets", "authentication", "password", "bad key", "psk")):
+            return False, "INVALID_CREDENTIALS"
+        if "timeout" in err_text:
+            return False, "CONNECTION_TIMEOUT"
+        if any(w in err_text for w in ("not found", "no network")):
+            return False, "SSID_NOT_FOUND"
         return False, "CONNECTION_FAILED"
 
     def start_ap(self) -> tuple[bool, Optional[str]]:
@@ -271,14 +280,14 @@ class NetworkStateManager:
                 )
                 return self._build_status(backend_reachable=backend_reachable)
 
-            # Priority 2: Hospital Wi-Fi station with valid IPv4
+            # Priority 2: Configured Wi-Fi network (home, hospital, office, hotspot, etc.) with valid IPv4
             if snap.wifi_connected and _is_valid_ipv4(snap.wifi_ip):
                 if snap.ap_active:
                     self.adapter.stop_ap()
                 self._mark_connected(
                     NetworkConnectionState.WIFI_CONNECTED,
                     snap.wifi_iface,
-                    "hospital_wifi",
+                    "wifi",
                     snap.wifi_ip,
                     snap.wifi_gateway,
                     ssid=snap.wifi_ssid,
@@ -323,7 +332,7 @@ class NetworkStateManager:
                         self._mark_connected(
                             NetworkConnectionState.WIFI_CONNECTED,
                             resnap.wifi_iface,
-                            "hospital_wifi",
+                            "wifi",
                             resnap.wifi_ip,
                             resnap.wifi_gateway,
                             ssid=resnap.wifi_ssid or configured_ssid,
@@ -362,7 +371,66 @@ class NetworkStateManager:
             )
             return self._build_status(backend_reachable=backend_reachable)
 
+    def provision_wifi(
+        self,
+        ssid: str,
+        password: str,
+        hidden: bool = False,
+        backend_reachable: bool = True,
+    ) -> dict:
+        """Provision any compatible Wi-Fi network without losing setup AP recovery path.
+
+        If association succeeds but no valid IPv4 DHCP lease is obtained, or if
+        authentication fails, attempts to keep/restore AP fallback when enabled.
+        """
+        with self._lock:
+            safe_ssid = ssid.strip()
+            if not safe_ssid:
+                self.last_error = "INVALID_SSID"
+                return self._build_status(backend_reachable=backend_reachable)
+
+            self.state = NetworkConnectionState.WIFI_CONNECTING
+            ok, err = self.adapter.connect_wifi(safe_ssid, password, hidden=hidden)
+            if ok:
+                snap = self.adapter.probe()
+                self._last_snapshot = snap
+                if snap.wifi_connected and _is_valid_ipv4(snap.wifi_ip):
+                    if snap.ap_active:
+                        self.adapter.stop_ap()
+                    self._mark_connected(
+                        NetworkConnectionState.WIFI_CONNECTED,
+                        snap.wifi_iface,
+                        "wifi",
+                        snap.wifi_ip,
+                        snap.wifi_gateway,
+                        ssid=snap.wifi_ssid or safe_ssid,
+                    )
+                    return self._build_status(backend_reachable=backend_reachable)
+                self.last_error = "DHCP_LEASE_MISSING"
+            else:
+                self.last_error = err or "CONNECTION_FAILED"
+
+            # Provisioning failed — retain/restore recoverable setup AP if enabled
+            if self.ap_fallback_enabled:
+                ap_ok, ap_err = self.adapter.start_ap()
+                if ap_ok:
+                    ap_snap = self.adapter.probe()
+                    self._last_snapshot = ap_snap
+                    self.state = NetworkConnectionState.AP_ACTIVE
+                    self.active_interface = ap_snap.wifi_iface
+                    self.mode = "ap_fallback"
+                    self.ip_address = ap_snap.ap_ip
+                else:
+                    self.state = NetworkConnectionState.ERROR
+                    self.last_error = f"{self.last_error}; {ap_err or 'AP_RESTORE_FAILED'}"
+            else:
+                self.state = NetworkConnectionState.DISCONNECTED
+            return self._build_status(backend_reachable=backend_reachable)
+
     def _build_status(self, backend_reachable: bool = True) -> dict:
+        snap = self._last_snapshot
+        wifi_link = snap.wifi_connected
+        ip_assigned = _is_valid_ipv4(self.ip_address)
         return {
             "status": self.state.value,
             "interface": self.active_interface,
@@ -370,7 +438,10 @@ class NetworkStateManager:
             "ip_address": self.ip_address,
             "gateway": self.gateway,
             "ssid": self.ssid,
+            "wifi_link_connected": wifi_link,
+            "ip_assigned": ip_assigned,
             "backend_reachable": backend_reachable,
+            "internet_available": snap.internet_available,
             "ap_available": self.ap_fallback_enabled,
             "ap_active": self.state == NetworkConnectionState.AP_ACTIVE,
             "last_connected": self.last_connected,
@@ -387,6 +458,8 @@ class NetworkStateManager:
                 "mode": self.mode,
                 "ethernet_up": snap.ethernet_up,
                 "wifi_connected": snap.wifi_connected,
+                "ip_assigned": _is_valid_ipv4(self.ip_address),
+                "internet_available": snap.internet_available,
                 "ap_active": snap.ap_active,
                 "ap_enabled": self.ap_fallback_enabled,
                 "ip_address": self.ip_address,

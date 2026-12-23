@@ -314,7 +314,14 @@ class NetworkManagerService:
         return False
 
     @classmethod
-    def connect_wifi(cls, ssid: str, password: str, pin: Optional[str] = None, client_ip: str = "default") -> dict:
+    def connect_wifi(
+        cls,
+        ssid: str,
+        password: str,
+        pin: Optional[str] = None,
+        client_ip: str = "default",
+        hidden: bool = False,
+    ) -> dict:
         """
         Connect to a Wi-Fi network and verify connection state.
         Validates authorization PIN if configured.
@@ -342,8 +349,11 @@ class NetworkManagerService:
         logger.info(f"Initiating Wi-Fi connection to SSID '{safe_ssid}' (credentials masked)")
 
         try:
+            cmd = ["nmcli", "device", "wifi", "connect", safe_ssid, "password", password]
+            if hidden:
+                cmd.extend(["hidden", "yes"])
             res = subprocess.run(
-                ["nmcli", "device", "wifi", "connect", safe_ssid, "password", password],
+                cmd,
                 capture_output=True,
                 text=True,
                 timeout=18
@@ -432,10 +442,31 @@ class NetworkManagerService:
             "status": snap_status["status"],
             "interface": snap_status["interface"],
             "gateway": snap_status["gateway"],
+            "wifi_link_connected": snap_status["wifi_link_connected"],
+            "ip_assigned": snap_status["ip_assigned"],
             "backend_reachable": snap_status["backend_reachable"],
+            "internet_available": snap_status["internet_available"],
             "ap_available": snap_status["ap_available"],
             "last_connected": snap_status["last_connected"],
             "reconnect_attempts": snap_status["reconnect_attempts"],
+        }
+
+    @staticmethod
+    def get_setup_ap_status() -> dict:
+        import os
+        ap_enabled = os.getenv("HEMOPI_AP_FALLBACK_ENABLED", "0").strip().lower() in ("1", "true", "yes")
+        ap_active = NetworkManagerService.is_hotspot_active()
+        ap_ip = (
+            NetworkManagerService.get_ip_address(interface=NetworkManagerService.WLAN_IFACE)
+            if ap_active
+            else None
+        )
+        return {
+            "ap_enabled": ap_enabled,
+            "ap_active": ap_active,
+            "ap_ip": ap_ip,
+            "ssid_prefix": NetworkManagerService.HOTSPOT_SSID_PREFIX,
+            "security": "WPA2-PSK",
         }
 
     @staticmethod
